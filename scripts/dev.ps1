@@ -1,273 +1,427 @@
 <#
 .SYNOPSIS
-    Starts the full TM Trading development stack (Backend Management API + Desktop UI).
+    Starts the local development stack: management API, Host Agent, and Desktop.
+
 .DESCRIPTION
-    Launches the backend Management API in the background (or side-by-side terminal)
-    and then launches the Desktop UI with optional live auto-reload monitoring.
-.PARAMETER WithBackend
-    Auto-starts tm-trading-management-api if not already running on port 8787. Defaults to $true.
-.PARAMETER Watch
-    Watches file changes in apps/desktop and auto-restarts the Desktop UI on edit. Defaults to $false.
+    Configuration comes from the process environment first, then the repository
+    .env file parsed by scripts/lib/load-env.ps1. A parameter overrides a value
+    only when it is passed explicitly. Secrets are never hard-coded here and are
+    never printed.
+
+    Startup order: load and validate configuration, build and verify binaries,
+    start the API, wait for GET /api/v1/health, start the Host Agent, wait for
+    service snapshots, then start the Desktop. Cleanup stops only the processes
+    this run started, identified by their process IDs.
+
+.PARAMETER EnvFile
+    Explicit .env path. When omitted the loader walks upward from this directory.
+
+.PARAMETER ApiUrl
+    Management API origin, for example http://127.0.0.1:8787. Overrides
+    TM_TRADING_API_URL only when passed.
+
 .PARAMETER Locale
-    UI language ('en' or 'vi'). Defaults to 'vi'.
-.EXAMPLE
-    .\scripts\dev.ps1
+    UI locale ('en' or 'vi'). Overrides TM_TRADING_LOCALE only when passed.
+
+.PARAMETER WorkerDir
+    Directory the Host Agent reads worker executables from. Overrides
+    TM_WORKER_DIR only when passed.
+
+.PARAMETER StateDir
+    Directory the Host Agent writes its checkpoint to. Overrides
+    TM_AGENT_STATE_DIR only when passed. Never deleted by this script.
+
+.PARAMETER Watch
+    Rebuild and restart the Desktop when its sources change.
+
 .PARAMETER Clean
-    Performs a clean build by removing target/ directory before launching. Defaults to $false.
+    Run cargo clean before building.
+
+.PARAMETER SkipBuild
+    Use the binaries already in target\debug instead of building them.
+
+.PARAMETER AllowDegradedStart
+    Start the Desktop even when the API or Agent startup result is not healthy.
+
+.PARAMETER RecoverWorker
+    Post a scoped restart operation for one service instance and exit. Requires
+    the API to be running already.
+
+.PARAMETER WithBackend
+    Set to $false to skip the API and Host Agent and start only the Desktop.
+
 .EXAMPLE
     .\scripts\dev.ps1
+
 .EXAMPLE
-    .\scripts\dev.ps1 -Clean
+    .\scripts\dev.ps1 -Watch -Locale en
+
 .EXAMPLE
-    .\scripts\dev.ps1 -Watch -Locale vi
+    .\scripts\dev.ps1 -EnvFile ..\.env.local -SkipBuild
+
+.EXAMPLE
+    .\scripts\dev.ps1 -RecoverWorker market-worker
 #>
 [CmdletBinding()]
 param(
+    [string]$EnvFile = "",
+    [string]$ApiUrl = "",
+    [string]$Locale = "",
+    [string]$WorkerDir = "",
+    [string]$StateDir = "",
+    [string]$RecoverWorker = "",
     [switch]$WithBackend = $true,
     [switch]$Watch = $false,
     [switch]$Clean = $false,
-    [string]$Locale = "vi",
-    [string]$ApiUrl = "http://127.0.0.1:8787",
-    [string]$ApiToken = "local-dev-operator-token"
+    [switch]$SkipBuild = $false,
+    [switch]$AllowDegradedStart = $false
 )
 
 $ErrorActionPreference = "Stop"
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
-if ($Clean) {
-    Write-Host "[...] Clean flag detected. Cleaning Cargo build cache..." -ForegroundColor Yellow
-    & cargo clean
-    Write-Host "[OK] Clean completed." -ForegroundColor Green
-}
+. (Join-Path $PSScriptRoot "lib\load-env.ps1")
+. (Join-Path $PSScriptRoot "lib\runtime.ps1")
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  TM TRADING - DESKTOP & API DEV ENVIRONMENT RUNNER      " -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
+$ExitError = $script:TmRuntimeExitError
 
-# Validate and normalize TMP / TEMP directories to prevent MSVC cl.exe error D8050
+# Local Windows builds need writable TMP/TEMP outside OneDrive paths; cl.exe
+# fails with error D8050 otherwise.
 $defaultTemp = [System.IO.Path]::GetTempPath().TrimEnd('\')
-if ([string]::IsNullOrWhiteSpace($env:TMP) -or -not (Test-Path $env:TMP)) {
-    if (Test-Path $defaultTemp) {
-        $env:TMP = $defaultTemp
-    } else {
-        New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
+foreach ($variable in @("TMP", "TEMP")) {
+    $current = [Environment]::GetEnvironmentVariable($variable)
+    if ([string]::IsNullOrWhiteSpace($current) -or -not (Test-Path -LiteralPath $current)) {
+        if ($defaultTemp -and (Test-Path -LiteralPath $defaultTemp)) {
+            [Environment]::SetEnvironmentVariable($variable, $defaultTemp)
+        } else {
+            $localTemp = Join-Path $RepoRoot "target\tmp"
+            New-Item -ItemType Directory -Path $localTemp -Force | Out-Null
+            [Environment]::SetEnvironmentVariable($variable, $localTemp)
+        }
     }
 }
-if ([string]::IsNullOrWhiteSpace($env:TEMP) -or -not (Test-Path $env:TEMP)) {
-    if (Test-Path $defaultTemp) {
-        $env:TEMP = $defaultTemp
-    } else {
-        New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+
+$loaded = Import-TmEnv -EnvFile $EnvFile
+if (-not $loaded.Found) {
+    Write-Host "[INFO] No .env file found. Using the process environment and crate defaults."
+}
+
+if ($Locale -ne "") {
+    switch ($Locale.ToLowerInvariant()) {
+        { $_ -in "en", "en-us" } { $env:TM_TRADING_LOCALE = "en" }
+        { $_ -in "vi", "vi-vn" } { $env:TM_TRADING_LOCALE = "vi" }
+        default {
+            Write-Host "[ERROR] -Locale must be 'en' or 'vi'. Got '$Locale'."
+            exit $script:TmEnvExitConfiguration
+        }
     }
 }
 
-# Set environment variables for Desktop and Management API
-$env:TM_TRADING_LOCALE = $Locale
-$env:TM_TRADING_API_URL = $ApiUrl
-$env:TM_TRADING_LOCAL_API_TOKEN = $ApiToken
-$env:TM_TRADING_LOCAL_API_SUBJECT = "default"
-$env:TM_TRADING_AGENT_TOKEN = "local-dev-agent-token"
-$env:TM_TRADING_LOG_FORMAT = "compact"
-$env:RUST_LOG = "info,tm_trading_desktop=info"
+Set-TmDefault "TM_TRADING_LOCALE" "vi"
+Set-TmDefault "TM_LOG_FORMAT" "compact"
+Set-TmDefault "RUST_LOG" "info,tm_trading_desktop=info"
+Set-TmDefault "TM_TRADING_STORE" "mongodb"
 
-# Shared local MongoDB database environment
-$env:TM_DATABASE_URI = "mongodb://127.0.0.1:27017"
-$env:TM_DATABASE_NAME = "tm-trading-rust"
-$env:TM_STORAGE_ALLOW_INSECURE_DEV = "1"
-$env:TM_TRADING_STORE = "mongodb"
-
-# Worker write permissions and default telemetry targets
-$env:TM_TRADING_MARKET_SOURCE_OF_TRUTH = "1"
-$env:TM_TRADING_MARKET_SYMBOLS = "BTCUSDT,ETHUSDT,SOLUSDT"
-$env:TM_TRADING_RESEARCH_OWNER_SCOPE = "default"
-$env:TM_TRADING_RESEARCH_SOURCE_OF_TRUTH = "1"
-$env:TM_TRADING_RESEARCH_SYMBOLS = "BTCUSDT,ETHUSDT,SOLUSDT"
-$env:TM_TRADING_RESEARCH_METHODS = "vsa,price-action,trend,wonderwhales,sweep"
-$env:TM_TRADING_NEWS_SOURCE_OF_TRUTH = "1"
-$env:TM_TRADING_MARKET_WORKER_ENABLED = "1"
-$env:TM_TRADING_RESEARCH_WORKER_ENABLED = "1"
-$env:TM_TRADING_NEWS_WORKER_ENABLED = "1"
-$env:TM_TRADING_AI_WORKER_ENABLED = "1"
-$env:TM_TRADING_NOTIFICATION_WORKER_ENABLED = "1"
-
-# Binary paths in target/debug
-$apiExe = Join-Path $RepoRoot "target\debug\tm-trading-management-api.exe"
-$agentExe = Join-Path $RepoRoot "target\debug\tm-trading-agent.exe"
-$desktopExe = Join-Path $RepoRoot "target\debug\tm-trading-desktop.exe"
-
-# All required workspace binaries (Backend API, Host Agent, Desktop UI, and Workers)
-$requiredBins = @(
-    "tm-trading-management-api.exe",
-    "tm-trading-agent.exe",
-    "tm-trading-desktop.exe",
-    "tm-trading-sample-worker.exe",
-    "tm-trading-market-worker.exe",
-    "tm-trading-research-worker.exe",
-    "tm-trading-news-worker.exe",
-    "tm-trading-ai-worker.exe",
-    "tm-trading-notification-worker.exe"
-)
-
-# Always ensure workspace binaries are up-to-date (incremental Cargo build is fast when unchanged)
-Write-Host "[...] Building workspace binaries (API, Agent, Desktop, Workers)..." -ForegroundColor Cyan
-& cargo build --workspace --bins
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] Workspace build failed. Please resolve compiler errors above." -ForegroundColor Red
-    exit 1
+# Developer conveniences, not deployment defaults: applied only when .env and the
+# process environment both left the name unset. Source-of-truth flags, symbol
+# lists, owner scope and database settings come from .env so one policy applies
+# to the API, the Agent, and every worker.
+if ($WithBackend) {
+    Set-TmDefault "TM_STORAGE_ALLOW_INSECURE_DEV" "1"
+    Set-TmDefault "TM_TRADING_MARKET_WORKER_ENABLED" "1"
+    Set-TmDefault "TM_TRADING_RESEARCH_WORKER_ENABLED" "1"
+    Set-TmDefault "TM_TRADING_NEWS_WORKER_ENABLED" "1"
+    Set-TmDefault "TM_TRADING_AI_WORKER_ENABLED" "1"
+    Set-TmDefault "TM_TRADING_NOTIFICATION_WORKER_ENABLED" "1"
 }
-Write-Host "[OK] All workspace binaries built successfully." -ForegroundColor Green
 
-# 1. Check & Start Management API if requested
+if ($ApiUrl -ne "") {
+    $env:TM_TRADING_API_URL = $ApiUrl
+}
+$ApiUrl = (Get-TmEnvValue -Name "TM_TRADING_API_URL" -Default "http://127.0.0.1:8787").TrimEnd('/')
+
+if ($RecoverWorker -ne "") {
+    $recoverToken = Get-TmEnvValue -Name "TM_TRADING_LOCAL_API_TOKEN"
+    if (-not $recoverToken) {
+        Write-Host "[ERROR] TM_TRADING_LOCAL_API_TOKEN is not set. Define it in .env to recover a worker."
+        exit $script:TmEnvExitConfiguration
+    }
+    $headers = @{
+        Authorization = "Bearer $recoverToken"
+        "Idempotency-Key" = [guid]::NewGuid().ToString()
+    }
+    $body = @{ service_instance_id = $RecoverWorker; action = "restart" } | ConvertTo-Json
+    $created = Get-TmHttpRequest `
+        -Url "$ApiUrl/api/v1/services/$RecoverWorker/operations" `
+        -Method "Post" -Headers $headers -Body $body
+    if (-not $created.Ok) {
+        Write-Host "[ERROR] Restart request for $RecoverWorker failed (HTTP $($created.StatusCode)). $($created.Body)"
+        Write-Host "[INFO] The API must already be running. Start it with .\scripts\dev.ps1 first."
+        exit $ExitError
+    }
+    $operation = $created.Body | ConvertFrom-Json
+    Write-Host "[OK] Restart operation $($operation.operation_id) accepted for $RecoverWorker."
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $status = Get-TmHttpRequest -Url "$ApiUrl/api/v1/operations/$($operation.operation_id)" -Headers $headers
+        if ($status.Ok) {
+            $current = $status.Body | ConvertFrom-Json
+            Write-Host ("[INFO] status={0} attempt={1} summary={2} error={3}" -f `
+                $current.status, $current.attempt, $current.result_summary, $current.redacted_error)
+            switch ($current.status) {
+                "succeeded" { exit 0 }
+                { $_ -in "failed", "cancelled", "expired" } { exit $ExitError }
+            }
+        }
+        Start-Sleep -Milliseconds 1000
+    }
+    Write-Host "[WARN] Operation $($operation.operation_id) did not reach a terminal status in time."
+    exit $ExitError
+}
+
+$requiredNames = @("TM_TRADING_LOCAL_API_TOKEN")
+if ($WithBackend) {
+    $requiredNames += "TM_TRADING_AGENT_TOKEN"
+}
+$missing = Test-TmEnvMissing -Names $requiredNames
+if ($missing.Count -gt 0) {
+    foreach ($name in $missing) {
+        Write-Host "[ERROR] $name is not set. Define it in .env for the local development stack."
+    }
+    Write-Host "[INFO] Copy .env.example and fill in the values. This script never prints a secret."
+    exit $script:TmEnvExitConfiguration
+}
+
+if ($WithBackend) {
+    $store = Get-TmEnvValue -Name "TM_TRADING_STORE" -Default "mongodb"
+    if ($store -ne "mongodb") {
+        Write-Host "[ERROR] TM_TRADING_STORE is '$store'. This development flow requires 'mongodb' and never falls back to memory."
+        Write-Host "[INFO] Set TM_TRADING_STORE=mongodb in .env."
+        exit $script:TmEnvExitConfiguration
+    }
+    if (-not (Get-TmEnvValue -Name "TM_DATABASE_URI")) {
+        Write-Host "[INFO] TM_DATABASE_URI is not set; the API will use its crate default."
+    }
+}
+
+if ($Clean) {
+    Write-Host "[INFO] Running cargo clean"
+    & cargo clean
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ERROR] cargo clean failed."
+        exit $ExitError
+    }
+}
+
+if ($SkipBuild) {
+    Write-Host "[INFO] Skipping build (-SkipBuild)."
+} else {
+    Write-Host "[INFO] Building workspace binaries"
+    & cargo build --workspace --bins
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ERROR] cargo build --workspace --bins failed."
+        exit $ExitError
+    }
+}
+
+$debugDir = Join-Path $RepoRoot "target\debug"
+$missingBinaries = Test-TmBinaryInventory -Directory $debugDir -Extension ".exe"
+if ($missingBinaries.Count -gt 0) {
+    Write-Host "[ERROR] Expected executables are missing from target\debug: $($missingBinaries -join ', ')"
+    Write-Host "[INFO] Remove -SkipBuild or run: cargo build --workspace --bins"
+    exit $ExitError
+}
+
+$logDirectory = Initialize-TmLogDirectory (Join-Path $RepoRoot "target\logs")
+
+$apiExe = Join-Path $debugDir "tm-trading-management-api.exe"
+$agentExe = Join-Path $debugDir "tm-trading-agent.exe"
+$desktopExe = Join-Path $debugDir "tm-trading-desktop.exe"
+
 $apiProcess = $null
 $agentProcess = $null
-if ($WithBackend) {
-    $portOpen = $false
-    try {
-        $tcp = New-Object System.Net.Sockets.TcpClient
-        $tcp.Connect("127.0.0.1", 8787)
-        $tcp.Close()
-        $portOpen = $true
-    } catch {
-        $portOpen = $false
-    }
-
-    $logDir = Join-Path $RepoRoot "target\logs"
-    if (-not (Test-Path $logDir)) {
-        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    }
-
-    if ($portOpen) {
-        Write-Host "[OK] Management API is already running on 127.0.0.1:8787" -ForegroundColor Green
-    } else {
-        Write-Host "[...] Starting Management API on 127.0.0.1:8787 in background..." -ForegroundColor Yellow
-        $apiLog = Join-Path $logDir "api.log"
-        $apiErrLog = Join-Path $logDir "api.err.log"
-        $apiProcess = Start-Process -FilePath $apiExe `
-            -WorkingDirectory $RepoRoot `
-            -RedirectStandardOutput $apiLog `
-            -RedirectStandardError $apiErrLog `
-            -NoNewWindow `
-            -PassThru
-
-        Write-Host "[...] Waiting for Management API to become ready..." -ForegroundColor Yellow
-        $ready = $false
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 800
-            try {
-                $tcp = New-Object System.Net.Sockets.TcpClient
-                $tcp.Connect("127.0.0.1", 8787)
-                $tcp.Close()
-                $ready = $true
-                break
-            } catch { }
-        }
-        if ($ready) {
-            Write-Host "[OK] Management API is live and accepting connections!" -ForegroundColor Green
-        } else {
-            Write-Host "[WARN] API did not answer on 8787 yet. Desktop UI will retry automatically." -ForegroundColor DarkYellow
-        }
-    }
-
-    # Start Host Agent with workers enabled so Services table shows live worker instances
-    $agentStateFile = Join-Path $RepoRoot "target\debug\data\agent\agent-state.json"
-    if (Test-Path $agentStateFile) {
-        Remove-Item -Path $agentStateFile -Force -ErrorAction SilentlyContinue
-    }
-    $agentStateBak = "$agentStateFile.bak"
-    if (Test-Path $agentStateBak) {
-        Remove-Item -Path $agentStateBak -Force -ErrorAction SilentlyContinue
-    }
-    Write-Host "[...] Starting Host Agent with live worker fleet..." -ForegroundColor Yellow
-    $env:TM_TRADING_MARKET_WORKER_ENABLED = "1"
-    $env:TM_TRADING_RESEARCH_WORKER_ENABLED = "1"
-    $env:TM_TRADING_RESEARCH_METHODS = "vsa,price-action,trend,wonderwhales,sweep"
-    $env:TM_TRADING_NEWS_WORKER_ENABLED = "1"
-    $env:TM_TRADING_AI_WORKER_ENABLED = "1"
-    $env:TM_TRADING_NOTIFICATION_WORKER_ENABLED = "1"
-
-    $agentLog = Join-Path $logDir "agent.log"
-    $agentErrLog = Join-Path $logDir "agent.err.log"
-    try {
-        $agentProcess = Start-Process -FilePath $agentExe `
-            -ArgumentList "--api-url http://127.0.0.1:8787 --start all" `
-            -WorkingDirectory $RepoRoot `
-            -RedirectStandardOutput $agentLog `
-            -RedirectStandardError $agentErrLog `
-            -NoNewWindow `
-            -PassThru
-        Write-Host "[OK] Host Agent started!" -ForegroundColor Green
-    } catch {
-        Write-Host "[WARN] Could not start Host Agent automatically: $_" -ForegroundColor DarkYellow
-        Write-Host "[INFO] You can start it in a separate terminal via: target\debug\tm-trading-agent.exe --api-url http://127.0.0.1:8787 --start all" -ForegroundColor Gray
-    }
-}
-
-# 2. Check if dx (Dioxus CLI) or cargo-watch is available
-$hasDx = (Get-Command dx -ErrorAction SilentlyContinue) -ne $null
-$hasCargoWatch = (Get-Command cargo-watch -ErrorAction SilentlyContinue) -ne $null
-
-Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
-Write-Host "  Desktop UI Mode: Locale=$Locale | Watch=$Watch" -ForegroundColor White
-Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
+$desktopProcess = $null
+$apiAlreadyRunning = $false
 
 try {
-    if ($hasDx) {
-        Write-Host "[DX] Using Dioxus CLI with native Hot-Reload!" -ForegroundColor Green
-        Set-Location "$RepoRoot\apps\desktop"
-        dx serve --platform desktop
-    } elseif ($hasCargoWatch -and $Watch) {
-        Write-Host "[WATCH] Using cargo-watch for auto-recompilation on save..." -ForegroundColor Green
-        cargo watch -x "run -p tm-trading-desktop" -w "apps/desktop"
-    } elseif ($Watch) {
-        Write-Host "[WATCH-LOOP] File-watcher active. UI will restart upon saving files..." -ForegroundColor Green
-        $desktopDir = Join-Path $RepoRoot "apps/desktop"
-        $watcher = New-Object System.IO.FileSystemWatcher
-        $watcher.Path = $desktopDir
-        $watcher.IncludeSubdirectories = $true
-        $watcher.EnableRaisingEvents = $true
-        $watcher.Filter = "*.*"
+    if ($WithBackend) {
+        $liveness = Get-TmHttpRequest -Url "$ApiUrl/api/v1/health/liveness"
+        if ($liveness.Ok) {
+            $apiAlreadyRunning = $true
+            Write-Host "[OK] A management API is already answering on $ApiUrl."
+        } else {
+            $apiLogPath = Join-Path $logDirectory "api.err.log"
+            Write-Host "[INFO] Starting the management API on $ApiUrl"
+            $apiProcess = Start-TmOwnedProcess -FilePath $apiExe `
+                -WorkingDirectory $RepoRoot `
+                -LogDirectory $logDirectory `
+                -LogName "api"
 
-        while ($true) {
-            Write-Host "[RUN] Starting Desktop UI..." -ForegroundColor Cyan
-            $desktopProcess = Start-Process -FilePath "cargo" -ArgumentList "run -p tm-trading-desktop" -PassThru -NoNewWindow
-            
-            # Wait for file change event or process exit
-            $changed = $false
-            while (-not $desktopProcess.HasExited) {
-                $changeEvent = $watcher.WaitForChanged([System.IO.WatcherChangeTypes]::Changed -bor [System.IO.WatcherChangeTypes]::Created, 1000)
-                if ($changeEvent.TimedOut -eq $false) {
-                    $ext = [System.IO.Path]::GetExtension($changeEvent.Name)
-                    if ($ext -in @(".rs", ".css", ".toml")) {
-                        Write-Host "[CHANGE DETECTED] $($changeEvent.Name) modified! Reloading Desktop UI..." -ForegroundColor Magenta
-                        $changed = $true
-                        if (-not $desktopProcess.HasExited) {
-                            Stop-Process -Id $desktopProcess.Id -Force -ErrorAction SilentlyContinue
-                        }
-                        Start-Sleep -Milliseconds 500
-                        break
-                    }
-                }
+            $health = Wait-TmApiHealth -ApiUrl $ApiUrl -ProcessId $apiProcess.Id
+            if ($health.Reason -eq "exited") {
+                Write-Host "[ERROR] The management API exited before it became ready."
+                Write-Host "[INFO] Log: $apiLogPath"
+                exit $ExitError
             }
+            if (-not $health.Healthy) {
+                Write-Host "[ERROR] The management API is not healthy on $ApiUrl/api/v1/health (HTTP $($health.StatusCode))."
+                if ($health.LivenessOk) {
+                    Write-Host "[ERROR] The process is alive but its storage is not ready, so this run is not a success."
+                }
+                if ($health.Body) {
+                    Write-Host "[INFO] Response: $($health.Body)"
+                }
+                Stop-TmOwnedProcess -Process $apiProcess -Label "management API"
+                $apiProcess = $null
+                Write-Host "[INFO] Log: $apiLogPath"
+                Write-Host "[INFO] Check that MongoDB is reachable and that TM_DATABASE_URI and TM_STORAGE_ALLOW_INSECURE_DEV match it."
+                exit $ExitError
+            }
+            Write-Host "[OK] The management API is healthy (PID $($apiProcess.Id))."
+        }
 
-            if (-not $changed) {
-                # User closed the UI manually
-                Write-Host "[STOP] Desktop UI was closed by user." -ForegroundColor Yellow
-                break
+        $agentDirectories = Get-TmAgentDirectories `
+            -WorkerDirectory $WorkerDir `
+            -StateDirectory $StateDir `
+            -DefaultWorkerDirectory $debugDir `
+            -DefaultStateDirectory (Join-Path $debugDir "data\agent")
+        $workerDirectory = $agentDirectories.Worker
+        $stateDirectory = $agentDirectories.State
+        if (-not (Test-Path -LiteralPath $workerDirectory)) {
+            Write-Host "[ERROR] Worker directory does not exist: $workerDirectory"
+            exit $ExitError
+        }
+        New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+        $env:TM_WORKER_DIR = $workerDirectory
+        $env:TM_AGENT_STATE_DIR = $stateDirectory
+        Write-Host "[INFO] Agent worker directory: $workerDirectory"
+        Write-Host "[INFO] Agent state directory: $stateDirectory (kept between runs)"
+
+        $agentLogPath = Join-Path $logDirectory "agent.err.log"
+        Write-Host "[INFO] Starting the Host Agent"
+        $agentProcess = Start-TmOwnedProcess -FilePath $agentExe `
+            -WorkingDirectory $RepoRoot `
+            -ArgumentList @("--api-url", $ApiUrl, "--start", "all") `
+            -LogDirectory $logDirectory `
+            -LogName "agent"
+
+        $reported = Get-TmServiceSnapshots `
+            -ApiUrl $ApiUrl `
+            -Token (Get-TmEnvValue -Name "TM_TRADING_LOCAL_API_TOKEN") `
+            -ProcessId $agentProcess.Id
+        $snapshots = $reported.Snapshots
+
+        if (-not $snapshots) {
+            if ($reported.Reason -eq "missing-token") {
+                Write-Host "[ERROR] TM_TRADING_LOCAL_API_TOKEN is not set, so service snapshots cannot be read."
+            } else {
+                Write-Host "[ERROR] The Agent did not report service snapshots on $ApiUrl/api/v1/services."
+            }
+            Write-Host "[INFO] Agent log: $agentLogPath"
+            if (-not $AllowDegradedStart) {
+                Stop-TmOwnedProcess -Process $agentProcess -Label "Host Agent"
+                $agentProcess = $null
+                Stop-TmOwnedProcess -Process $apiProcess -Label "management API"
+                $apiProcess = $null
+                Write-Host "[INFO] Pass -AllowDegradedStart to launch the Desktop anyway."
+                exit $ExitError
+            }
+            Write-Host "[WARN] Continuing in degraded mode because -AllowDegradedStart was passed."
+        } else {
+            Show-TmServiceSnapshots -Snapshots $snapshots
+        }
+    }
+
+    Write-Host "[INFO] Starting the Desktop (locale '$(Get-TmEnvValue -Name 'TM_TRADING_LOCALE' -Default 'en')')"
+    if ($Watch) {
+        $desktopRoot = Join-Path $RepoRoot "apps\desktop"
+        $dx = Get-Command dx -ErrorAction SilentlyContinue
+        $cargoWatch = Get-Command cargo-watch -ErrorAction SilentlyContinue
+        if ($dx) {
+            Write-Host "[INFO] Watching with 'dx serve --platform desktop'"
+            $desktopProcess = Start-Process -FilePath $dx.Source `
+                -WorkingDirectory $desktopRoot `
+                -PassThru `
+                -ArgumentList @("serve", "--platform", "desktop")
+            while (Get-Process -Id $desktopProcess.Id -ErrorAction SilentlyContinue) {
+                Start-Sleep -Seconds 1
+            }
+        } elseif ($cargoWatch) {
+            Write-Host "[INFO] Watching with 'cargo watch -x run -p tm-trading-desktop'"
+            # Started as a tracked process so cleanup can stop the watcher and the
+            # Desktop it launches; a foreground call would leave them running.
+            $desktopProcess = Start-TmOwnedProcess -FilePath $cargoWatch.Source `
+                -WorkingDirectory $RepoRoot `
+                -ArgumentList @("watch", "-x", "run -p tm-trading-desktop", "-w", "apps/desktop") `
+                -LogDirectory $logDirectory `
+                -LogName "desktop-watch"
+            Write-Host "[INFO] Watch log: $(Join-Path $logDirectory 'desktop-watch.err.log')"
+            while (Get-Process -Id $desktopProcess.Id -ErrorAction SilentlyContinue) {
+                Start-Sleep -Seconds 1
+            }
+        } else {
+            Write-Host "[INFO] Neither dx nor cargo-watch is installed; using the built-in file watcher."
+            Write-Host "[INFO] Desktop log: $(Join-Path $logDirectory 'desktop.err.log')"
+            $desktopProcess = Start-TmOwnedProcess -FilePath $desktopExe `
+                -WorkingDirectory $RepoRoot `
+                -LogDirectory $logDirectory `
+                -LogName "desktop"
+            $watcher = New-Object System.IO.FileSystemWatcher((Join-Path $desktopRoot "src"), "*.*")
+            $watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWriteTime
+            $watcher.EnableRaisingEvents = $true
+            try {
+                while ($true) {
+                    $event = $watcher.WaitForChanged([System.IO.WatcherChangeTypes]::Changed, 2000)
+                    if ($event.TimedOut) {
+                        if (-not (Get-Process -Id $desktopProcess.Id -ErrorAction SilentlyContinue)) {
+                            Write-Host "[INFO] The Desktop exited."
+                            break
+                        }
+                        continue
+                    }
+                    Write-Host "[INFO] Changed $($event.Name); rebuilding the Desktop"
+                    & cargo build -p tm-trading-desktop
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "[WARN] Build failed; the running Desktop keeps its current build."
+                        continue
+                    }
+                    Stop-TmOwnedProcess -Process $desktopProcess -Label "Desktop"
+                    $desktopProcess = Start-TmOwnedProcess -FilePath $desktopExe `
+                        -WorkingDirectory $RepoRoot `
+                        -LogDirectory $logDirectory `
+                        -LogName "desktop"
+                }
+            } finally {
+                $watcher.Dispose()
             }
         }
     } else {
-        Write-Host "[RUN] Launching Desktop UI directly (cargo run -p tm-trading-desktop)..." -ForegroundColor Cyan
-        cargo run -p tm-trading-desktop
+        $desktopProcess = Start-TmOwnedProcess -FilePath $desktopExe `
+            -WorkingDirectory $RepoRoot `
+            -LogDirectory $logDirectory `
+            -LogName "desktop"
+        Write-Host "[OK] Desktop started (PID $($desktopProcess.Id)). Log: $(Join-Path $logDirectory 'desktop.err.log')"
+        while (Get-Process -Id $desktopProcess.Id -ErrorAction SilentlyContinue) {
+            Start-Sleep -Seconds 1
+        }
     }
 } finally {
-    if ($agentProcess -and -not $agentProcess.HasExited) {
-        Write-Host "[CLEANUP] Stopping background Host Agent process..." -ForegroundColor DarkGray
-        Stop-Process -Id $agentProcess.Id -Force -ErrorAction SilentlyContinue
+    Write-Host "[INFO] Shutting down this development run (PID-scoped)."
+    Stop-TmOwnedProcess -Process $desktopProcess -Label "Desktop"
+    if ($agentProcess) {
+        # The Agent drains its workers through the worker control channel when it
+        # closes on its own, so stop the Agent before the API.
+        Stop-TmOwnedProcess -Process $agentProcess -Label "Host Agent"
+        Write-Host ("[INFO] Worker exit state: {0}\agent-state.json or {1}" -f $env:TM_AGENT_STATE_DIR, (Join-Path $logDirectory "agent.err.log"))
     }
-    if ($apiProcess -and -not $apiProcess.HasExited) {
-        Write-Host "[CLEANUP] Stopping background Management API process..." -ForegroundColor DarkGray
-        Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue
+    if ($apiProcess) {
+        Stop-TmOwnedProcess -Process $apiProcess -Label "management API"
+    }
+    if ($apiAlreadyRunning) {
+        Write-Host "[INFO] Left the pre-existing management API running."
     }
     Set-Location $RepoRoot
 }
+
+exit 0

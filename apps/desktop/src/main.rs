@@ -15,6 +15,7 @@ mod system_diagnostics;
 mod webview2_check;
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use dioxus::prelude::*;
@@ -23,6 +24,7 @@ use futures_util::StreamExt;
 use modal::Modal;
 use slideover::Slideover;
 use tm_trading_api_client::{ManagementApiClient, new_idempotency_key};
+use tm_trading_config::{CombinedSource, ConfigSource, LogFormat};
 use tm_trading_contracts::{
     AiBriefingQueryDto, AiJobQueryDto, AiJobTaskDto, MarketFundingDto, MarketIntelligenceDto,
     MarketLiquidationDto, MarketMoverDto, MarketOverviewDto, MarketPulseDto, MarketStateDto,
@@ -43,11 +45,25 @@ use webview2_check::detect_webview2_runtime;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_API_URL: &str = "http://127.0.0.1:8787";
+const DEFAULT_MARKET_SYMBOLS: &str = "BTCUSDT,ETHUSDT,SOLUSDT";
+const FALLBACK_LOG_FORMAT: LogFormat = LogFormat::Compact;
+const STARTUP_REPORT_FILE_NAME: &str = "startup.log";
+
+/// Configuration for the current run, plus the reason a run started without it.
+struct DesktopConfig {
+    source: CombinedSource,
+    log_format: LogFormat,
+    report_path: PathBuf,
+    startup_error: Option<String>,
+}
+
+static CONFIG: OnceLock<DesktopConfig> = OnceLock::new();
 
 fn main() {
-    let log_format =
-        tm_trading_config::LogFormat::from_env().unwrap_or(tm_trading_config::LogFormat::Compact);
-    let _ = tm_trading_observability::init(log_format);
+    let config = CONFIG.get_or_init(load_config);
+    let _ = tm_trading_observability::init(config.log_format);
+    write_startup_report(config);
+    log_startup_problems(config);
 
     let webview2_status = detect_webview2_runtime();
     if !webview2_status.detected || !webview2_status.meets_minimum {
@@ -63,8 +79,8 @@ fn main() {
         );
     }
 
-    let config = dioxus::desktop::Config::default()
-        .with_data_directory(data_directory())
+    let desktop_config = dioxus::desktop::Config::default()
+        .with_data_directory(data_directory(&config.source))
         .with_window(
             dioxus::desktop::WindowBuilder::new()
                 .with_title("TM Trading Control Center")
@@ -73,15 +89,114 @@ fn main() {
                 .with_inner_size(dioxus::desktop::LogicalSize::new(1420.0, 900.0))
                 .with_min_inner_size(dioxus::desktop::LogicalSize::new(1080.0, 700.0)),
         );
-    dioxus::LaunchBuilder::new().with_cfg(config).launch(App);
+    dioxus::LaunchBuilder::new()
+        .with_cfg(desktop_config)
+        .launch(App);
+}
+
+/// Loads configuration through the canonical source.
+///
+/// A malformed `.env` must not be silently ignored, and must not stop a GUI either: the
+/// run keeps going on the process environment and safe defaults, and the failure is
+/// reported in the log, in the startup report file, and in the user interface.
+fn load_config() -> DesktopConfig {
+    let (source, startup_error) = match CombinedSource::load() {
+        Ok(source) => (source, None),
+        Err(error) => (CombinedSource::from_dotenv(None), Some(error.to_string())),
+    };
+
+    let log_format = match LogFormat::from_source(&source) {
+        Ok(format) => format,
+        Err(error) => {
+            let message = error.to_string();
+            return DesktopConfig {
+                source,
+                log_format: FALLBACK_LOG_FORMAT,
+                report_path: data_directory(&CombinedSource::default()),
+                startup_error: Some(compose_startup_error(startup_error, Some(message))),
+            };
+        }
+    };
+
+    DesktopConfig {
+        report_path: data_directory(&source).join(STARTUP_REPORT_FILE_NAME),
+        source,
+        log_format,
+        startup_error,
+    }
+}
+
+fn compose_startup_error(first: Option<String>, second: Option<String>) -> String {
+    [first, second]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<String>>()
+        .join("; ")
+}
+
+fn config_value(name: &str) -> Option<String> {
+    CONFIG.get().and_then(|config| config.source.get(name))
+}
+
+/// The configuration failure this run started with, for the user interface.
+fn startup_error() -> Option<String> {
+    CONFIG.get().and_then(|config| config.startup_error.clone())
+}
+
+/// Writes the startup report next to the WebView2 profile, where it survives a GUI
+/// process that has no console.
+fn write_startup_report(config: &DesktopConfig) {
+    let mut lines = vec![
+        "TM Trading Desktop startup report".to_owned(),
+        format!("log_format: {:?}", config.log_format),
+        format!("dotenv_loaded: {}", config.source.as_dotenv().is_some()),
+        format!(
+            "duplicate_definitions: {}",
+            if config.source.diagnostics().is_empty() {
+                "none".to_owned()
+            } else {
+                config
+                    .source
+                    .diagnostics()
+                    .iter()
+                    .map(|diagnostic| {
+                        format!(
+                            "{} (line {} replaced by line {})",
+                            diagnostic.name, diagnostic.replaced_line, diagnostic.kept_line
+                        )
+                    })
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            }
+        ),
+    ];
+    if let Some(error) = &config.startup_error {
+        lines.push(format!("configuration_error: {error}"));
+    }
+    let _ = std::fs::write(&config.report_path, lines.join("\n") + "\n");
+}
+
+/// Reports configuration problems. Values are never printed, only variable names.
+fn log_startup_problems(config: &DesktopConfig) {
+    for diagnostic in config.source.diagnostics() {
+        tracing::warn!(
+            name = %diagnostic.name,
+            replaced_line = diagnostic.replaced_line,
+            kept_line = diagnostic.kept_line,
+            "duplicate .env definition; the later definition wins"
+        );
+    }
+    if let Some(error) = &config.startup_error {
+        tracing::error!(error = %error, "desktop configuration could not be loaded");
+    }
 }
 
 /// Resolves the WebView2 profile directory.
 ///
 /// The default sits next to the executable, like the Agent state directory, so the
 /// desktop app does not depend on a writable user profile folder.
-fn data_directory() -> PathBuf {
-    if let Ok(directory) = std::env::var("TM_TRADING_DESKTOP_DATA_DIR") {
+fn data_directory(source: &dyn ConfigSource) -> PathBuf {
+    if let Some(directory) = source.get("TM_TRADING_DESKTOP_DATA_DIR") {
         return PathBuf::from(directory);
     }
     std::env::current_exe()
@@ -188,8 +303,8 @@ enum ActiveOverlay {
 fn App() -> Element {
     let client = use_hook(|| {
         let base_url =
-            std::env::var("TM_TRADING_API_URL").unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
-        let token = std::env::var("TM_TRADING_LOCAL_API_TOKEN").unwrap_or_default();
+            config_value("TM_TRADING_API_URL").unwrap_or_else(|| DEFAULT_API_URL.to_owned());
+        let token = config_value("TM_TRADING_LOCAL_API_TOKEN").unwrap_or_default();
         match ManagementApiClient::new(&base_url, &token) {
             Ok(client) => Some(client),
             Err(error) => {
@@ -199,7 +314,11 @@ fn App() -> Element {
         }
     });
 
-    let mut locale = use_signal(Locale::from_env);
+    let mut locale = use_signal(|| {
+        CONFIG.get().map_or(Locale::default(), |config| {
+            Locale::from_source(&config.source)
+        })
+    });
     let mut active_overlay = use_signal(ActiveOverlay::default);
     let strings = use_memo(move || UiStrings::for_locale(locale()));
     let services = use_signal(Vec::<ServiceSnapshot>::new);
@@ -484,8 +603,8 @@ fn App() -> Element {
                     .map(|list| list.is_empty())
                     .unwrap_or(true)
                 {
-                    std::env::var("TM_TRADING_MARKET_SYMBOLS")
-                        .unwrap_or_else(|_| "BTCUSDT,ETHUSDT,SOLUSDT".to_owned())
+                    config_value("TM_TRADING_MARKET_SYMBOLS")
+                        .unwrap_or_else(|| DEFAULT_MARKET_SYMBOLS.to_owned())
                         .split(',')
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
@@ -917,6 +1036,14 @@ fn App() -> Element {
                             "✕"
                         }
                     }
+                }
+            }
+
+            if let Some(error) = startup_error() {
+                div { class: "banner error", role: "alert",
+                    p { "{strings().config_error_title}" }
+                    p { "{error}" }
+                    p { "{strings().config_error_hint}" }
                 }
             }
 

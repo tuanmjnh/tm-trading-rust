@@ -93,7 +93,9 @@ if (Test-Path $stageDir) {
     Remove-Item -Recurse -Force $stageDir
 }
 New-Item -ItemType Directory -Force (Join-Path $stageDir "bin") | Out-Null
-New-Item -ItemType Directory -Force (Join-Path $stageDir "data") | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stageDir (Join-Path "data" "agent")) | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stageDir "logs") | Out-Null
+New-Item -ItemType Directory -Force (Join-Path (Join-Path $stageDir "scripts") "lib") | Out-Null
 
 # 5. Collect executables
 Write-Host "[2/5] Collecting release binaries..." -ForegroundColor Yellow
@@ -117,23 +119,21 @@ foreach ($bin in $binaries) {
         Copy-Item -Path $src -Destination (Join-Path $stageDir "bin") -Force
         Write-Host "  + Included: $binFile" -ForegroundColor Gray
     } else {
-        Write-Warning "Binary not found in release folder: $binFile"
+        Write-Error "Required binary missing from release folder: $binFile"
+        exit 1
     }
 }
 
 # 6. Add configuration template & launch scripts
 Write-Host "[3/5] Adding launch scripts and configuration templates..." -ForegroundColor Yellow
 
-$envExample = @"
-# TM Trading Desktop & Local Services Configuration
-TM_TRADING_API_URL=http://127.0.0.1:8787
-TM_TRADING_LOCAL_API_TOKEN=tm-local-dev-token
-TM_TRADING_AGENT_API_TOKEN=tm-local-agent-token
-TM_TRADING_LOCALE=vi
-TM_LOG_FORMAT=compact
-TM_TRADING_DATA_DIR=data
-"@
-Set-Content -Path (Join-Path $stageDir ".env.example") -Value $envExample -Encoding UTF8
+$canonicalEnvExample = Join-Path $repoRoot ".env.example"
+if (-not (Test-Path $canonicalEnvExample)) {
+    Write-Error "Canonical configuration template not found: $canonicalEnvExample"
+    exit 1
+}
+Copy-Item -Path $canonicalEnvExample -Destination (Join-Path $stageDir ".env.example") -Force
+Write-Host "  + Copied canonical .env.example" -ForegroundColor Gray
 
 $readmeTxt = @"
 ========================================================================
@@ -146,76 +146,105 @@ SYSTEM PREREQUISITES:
   - Linux: webkit2gtk-4.1 / gtk3 packages installed.
   - macOS: macOS 11+ (Big Sur or newer).
 
+INSTALLED LAYOUT:
+  bin/                  All release executables (desktop, management API,
+                        agent, and every worker).
+  data/agent/           Host Agent state directory.
+  logs/                 Runtime logs written by the launchers.
+  scripts/              The same launcher and library scripts the repository
+                        runs; nothing is generated inline at package time.
+  .env.example          Canonical configuration template, copied verbatim.
+
 QUICK START:
-  1. Copy '.env.example' to '.env' and adjust tokens if desired.
-  2. Launch services and desktop GUI using the provided start script.
+  1. Copy '.env.example' to '.env' and set the required local tokens named in
+     it. Values are never shipped with the release.
+  2. Run 'start-all-services.cmd' (Linux/macOS: './start-all-services.sh') to
+     launch the Management API, Host Agent, workers, and Desktop Control
+     Center. Readiness is verified via the API health endpoint before the
+     desktop opens.
+  3. Or run 'start-desktop-only.cmd' to connect to an existing server.
+  4. Inspect and stop the installation with 'status-services.cmd' and
+     'stop-all-services.cmd'; 'doctor.cmd' runs a read-only health audit.
+
+LAUNCHER SCRIPTS (root of the package):
+  start-all-services   Start Management API, agent, workers, and desktop.
+  start-desktop-only   Start only the Desktop Control Center.
+  status-services      Show desired, observed, and readiness state per service.
+  stop-all-services    Gracefully stop the PIDs this installation started.
+  doctor               Read-only health audit of the installation.
+  Windows users run the matching '.cmd' wrappers; POSIX users run the '.sh'
+  launchers under scripts/.
+
+EXIT CODES:
+  78   Configuration error: a required value is missing or invalid. Fix .env
+       and re-run; the services are not started on a configuration failure.
+  0    Success.
 
 SECURITY NOTICE:
-  - This application operates strictly read-only and information-first.
+  - This system is strictly read-only and information-first.
   - Live order execution and broker credentials storage are intentionally omitted.
   - Management API binds strictly to loopback (127.0.0.1).
+  - Shutdown is scoped to the PIDs recorded in data/pids.json for this
+    installation; it never force-kills unrelated tm-trading processes.
 ========================================================================
 "@
 Set-Content -Path (Join-Path $stageDir "README.txt") -Value $readmeTxt -Encoding UTF8
 
-if ($isWin) {
-    $startAllCmd = @"
-@echo off
-title TM Trading Desktop & Services
-setlocal
-cd /d "%~dp0"
-if exist ".env" (
-    for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
-        set "%%A=%%B"
-    )
+$canonicalScripts = Join-Path $repoRoot "scripts"
+if (-not (Test-Path (Join-Path $canonicalScripts "lib\load-env.ps1"))) {
+    Write-Error "Canonical script library not found under $canonicalScripts"
+    exit 1
+}
+
+# The packaged launcher is the same file the repository runs. Copying instead of
+# generating inline keeps one implementation of startup order, health waiting, and
+# PID-scoped shutdown for both the source tree and the released package.
+$libFiles = @("load-env.ps1", "load-env.sh", "runtime.ps1", "runtime.sh", "preflight.ps1", "preflight.sh")
+foreach ($lib in $libFiles) {
+    $src = Join-Path $canonicalScripts (Join-Path "lib" $lib)
+    if (Test-Path $src) {
+        Copy-Item -Path $src -Destination (Join-Path $stageDir "scripts\lib") -Force
+        Write-Host "  + Copied scripts/lib/$lib" -ForegroundColor Gray
+    }
+}
+
+$launcherFiles = @(
+    "start-all-services.ps1",
+    "start-desktop-only.ps1",
+    "stop-all-services.ps1",
+    "status-services.ps1",
+    "doctor.ps1",
+    "dev.ps1",
+    "start-all-services.sh",
+    "start-desktop-only.sh",
+    "stop-all-services.sh",
+    "status-services.sh",
+    "doctor.sh",
+    "dev.sh"
 )
-if "%TM_TRADING_API_URL%"=="" set "TM_TRADING_API_URL=http://127.0.0.1:8787"
-if "%TM_TRADING_LOCAL_API_TOKEN%"=="" set "TM_TRADING_LOCAL_API_TOKEN=tm-local-dev-token"
+foreach ($launcher in $launcherFiles) {
+    $src = Join-Path $canonicalScripts $launcher
+    if (Test-Path $src) {
+        Copy-Item -Path $src -Destination (Join-Path $stageDir "scripts") -Force
+        Write-Host "  + Copied scripts/$launcher" -ForegroundColor Gray
+    }
+}
 
-echo Starting Management API Server in background...
-start "TM Trading Management API" /min "%~dp0bin\tm-trading-management-api.exe"
-timeout /t 2 /nobreak >nul
-echo Launching TM Trading Control Center...
-start "" "%~dp0bin\tm-trading-desktop.exe"
-exit /b 0
-"@
-    Set-Content -Path (Join-Path $stageDir "start-all-services.cmd") -Value $startAllCmd -Encoding ASCII
-
-    $startDesktopCmd = @"
-@echo off
-title TM Trading Control Center
-setlocal
-cd /d "%~dp0"
-start "" "%~dp0bin\tm-trading-desktop.exe"
-exit /b 0
-"@
-    Set-Content -Path (Join-Path $stageDir "start-desktop-only.cmd") -Value $startDesktopCmd -Encoding ASCII
+if ($isWin) {
+    foreach ($wrapper in @("start-all-services.cmd", "start-desktop-only.cmd", "stop-all-services.cmd", "status-services.cmd", "doctor.cmd")) {
+        $src = Join-Path $canonicalScripts $wrapper
+        if (Test-Path $src) {
+            Copy-Item -Path $src -Destination $stageDir -Force
+            Write-Host "  + Copied $wrapper" -ForegroundColor Gray
+        }
+    }
 } else {
-    $startAllSh = @"
-#!/usr/bin/env bash
-set -e
-DIR="`$(cd "`$(dirname "`"${BASH_SOURCE[0]}`")" && pwd)"
-cd "`$DIR"
-if [ -f ".env" ]; then
-  export `$(grep -v '^#' .env | xargs)
-fi
-export TM_TRADING_API_URL="`${TM_TRADING_API_URL:-http://127.0.0.1:8787}"
-export TM_TRADING_LOCAL_API_TOKEN="`${TM_TRADING_LOCAL_API_TOKEN:-tm-local-dev-token}"
-echo "Starting Management API server in background..."
-"`$DIR/bin/tm-trading-management-api" > "`$DIR/api.log" 2>&1 &
-sleep 2
-echo "Launching TM Trading Desktop..."
-"`$DIR/bin/tm-trading-desktop"
-"@
-    Set-Content -Path (Join-Path $stageDir "start-all-services.sh") -Value $startAllSh -Encoding UTF8
-
-    $startDesktopSh = @"
-#!/usr/bin/env bash
-set -e
-DIR="`$(cd "`$(dirname "`"${BASH_SOURCE[0]}`")" && pwd)"
-"`$DIR/bin/tm-trading-desktop"
-"@
-    Set-Content -Path (Join-Path $stageDir "start-desktop-only.sh") -Value $startDesktopSh -Encoding UTF8
+    foreach ($sh in @("start-all-services.sh", "start-desktop-only.sh", "stop-all-services.sh", "status-services.sh", "doctor.sh", "dev.sh")) {
+        $path = Join-Path $stageDir (Join-Path "scripts" $sh)
+        if (Test-Path $path) {
+            chmod +x $path
+        }
+    }
 }
 
 # 7. Create Archive and Calculate SHA-256

@@ -625,12 +625,14 @@ curl -X POST `
 To build and package the production Windows x64 release distribution:
 
 ```powershell
-.\scripts\package-desktop-windows.ps1
+.\scripts\package.ps1
 ```
 
+The legacy Windows-only entry point `scripts/package-desktop-windows.ps1` is retained and delegates to `scripts/package.ps1`; new work should call the canonical entry point.
+
 1. Compiles release binaries with `cargo build --workspace --release`.
-2. Packages `tm-trading-desktop.exe`, `tm-trading-management-api.exe`, `tm-trading-agent.exe`, and all worker processes into `dist/tm-trading-desktop-windows-x64-v<version>.zip`.
-3. Verifies the SHA-256 checksum file: `dist/tm-trading-desktop-windows-x64-v<version>.zip.sha256`.
+2. Packages `tm-trading-desktop.exe`, `tm-trading-management-api.exe`, `tm-trading-agent.exe`, and all worker processes into `dist/tm-trading-windows-x64-v<version>.zip`. Every release binary must exist; a missing binary fails the package.
+3. Verifies the SHA-256 checksum file: `dist/tm-trading-windows-x64-v<version>.zip.sha256`.
 
 See [`docs/deployment/desktop-windows.md`](../deployment/desktop-windows.md) for full deployment details.
 

@@ -8,7 +8,7 @@ The authoritative product and architecture specification is [`docs/TM-TRADING-RU
 
 The implemented platform now includes the Axum Management API, typed API client, Dioxus Desktop Control Center, Market Overview/Market Pulse panels and Signal Center with a research-event detail Slideover, independent Host Agent, opt-in Market, Research, News, and AI workers, MongoDB-backed durable operations, provider configuration, owner-scoped watchlists and research-event reads, the deterministic TA/indicator/VSA research engine, the legacy-compatible news source registry and news item store, the RSS/Atom feed adapter with the opt-in News Worker, the owner-scoped news read API, the Desktop News & Events panel with its story detail Slideover, the AI provider/model/task-route registries, evidence-bound AI briefing storage and owner-scoped reads, the durable owner-scoped AI job queue, and the Desktop AI Briefing panel with its research-event request action and detail Slideover.
 
-Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, Microsoft Edge WebView2 runtime checks, configuration backup/restore with SHA-256 integrity verification, automated Windows release packager (`scripts/package-desktop-windows.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
+Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, Microsoft Edge WebView2 runtime checks, configuration backup/restore with SHA-256 integrity verification, automated release packager (`scripts/package.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
 
 ## Product boundary
 
@@ -56,10 +56,10 @@ The CI workflow also runs a RustSec dependency audit and a repository secret sca
 You can run the entire system (Backend API + Desktop UI) in a **single command**, or run them separately:
 
 #### Option A: 1-Click Unified Runner (Recommended)
-Automatically checks and spins up the backend Management API on `127.0.0.1:8787`, sets up tokens, and launches the Desktop UI:
+Loads the repository `.env` through the canonical loader, builds the workspace binaries, starts the Management API, waits for `GET /api/v1/health`, starts the Host Agent, waits for service snapshots, then launches the Desktop UI:
 
 ```powershell
-# Windows (PowerShell) - Single command to start both API & UI:
+# Windows (PowerShell) - Single command to start API, Host Agent & UI:
 .\scripts\dev.ps1
 
 # With Auto-Reload / File Watcher enabled:
@@ -67,11 +67,28 @@ Automatically checks and spins up the backend Management API on `127.0.0.1:8787`
 
 # Switch language to English:
 .\scripts\dev.ps1 -Locale en
+
+# Reuse the binaries already in target\debug:
+.\scripts\dev.ps1 -SkipBuild
+
+# Start only the Desktop against an API that is already running:
+.\scripts\dev.ps1 -WithBackend:$false
+
+# Post a restart operation for one stalled service and exit:
+.\scripts\dev.ps1 -RecoverWorker market-worker
 ```
 
-On Linux / macOS:
+`.\scripts\dev.ps1 -?` lists every parameter. No token, database URI, or worker setting is hard-coded in the launcher: values come from the process environment first, then `.env`, and the launcher never prints a secret.
+
+On Linux / macOS the same flags are spelled with `--`:
 ```bash
-./scripts/dev.sh
+./scripts/dev.sh                 # full stack
+./scripts/dev.sh --watch         # rebuild the Desktop on source changes
+./scripts/dev.sh --locale en
+./scripts/dev.sh --skip-build
+./scripts/dev.sh --desktop-only
+./scripts/dev.sh --recover-worker market-worker
+./scripts/dev.sh --help
 ```
 
 #### Option B: Manual Multi-Terminal Runner

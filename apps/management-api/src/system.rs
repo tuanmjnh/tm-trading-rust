@@ -233,9 +233,8 @@ pub async fn dashboard_summary(
         ),
         Err(_) => (0, 0, 0, None),
     };
-    let telegram_configured = state.telegram_client.is_some()
-        || std::env::var("TM_TRADING_TELEGRAM_BOT_TOKEN").is_ok()
-        || std::env::var("TM_TELEGRAM_BOT_TOKEN").is_ok();
+    let telegram_configured =
+        state.telegram_client.is_some() || std::env::var("TM_TRADING_TELEGRAM_BOT_TOKEN").is_ok();
 
     let notifications = NotificationsSummaryDto {
         queued,

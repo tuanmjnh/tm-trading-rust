@@ -52,19 +52,29 @@ Options:
 - `.\scripts\dev.ps1 -Watch`: Watches `apps/desktop` and auto-restarts Desktop UI upon saving code.
 - `.\scripts\dev.ps1 -Locale en`: Starts UI in English (default is `vi`).
 - `.\scripts\dev.ps1 -Clean`: Runs `cargo clean` before building.
+- `.\scripts\dev.ps1 -SkipBuild`: Uses the binaries already in `target\debug`.
+- `.\scripts\dev.ps1 -EnvFile C:\path\.env.local`: Loads a specific file instead of searching upward.
+- `.\scripts\dev.ps1 -ApiUrl http://127.0.0.1:8791`: Overrides `TM_TRADING_API_URL` for this run only.
+- `.\scripts\dev.ps1 -WithBackend:$false`: Starts only the Desktop, against an API that is already running.
+- `.\scripts\dev.ps1 -AllowDegradedStart`: Starts the Desktop even when the readiness result is not healthy.
+- `.\scripts\dev.ps1 -RecoverWorker market-worker`: Posts one restart operation and exits. Requires a running API.
+
+`.\scripts\dev.ps1 -?` prints the full parameter list. The launcher loads `.env` through `scripts\lib\load-env.ps1`, so every value lives in the environment or `.env` — never in the script — and a missing required secret is reported by name only.
 
 ### Step 3: What Starts Automatically:
-1. Pre-builds all workspace binaries (`api`, `agent`, `desktop`, and all 6 workers).
-2. Spawns `tm-trading-management-api.exe` on `127.0.0.1:8787`.
-3. Verifies port readiness via TCP probe.
-4. Spawns `tm-trading-agent.exe` with `--start all` to supervise the worker fleet.
+1. Loads and validates configuration (process environment first, then `.env`). A malformed file or a missing required name exits with code 78.
+2. Pre-builds all workspace binaries (`api`, `agent`, `desktop`, and all 6 workers) and verifies each one exists in `target\debug`.
+3. Starts `tm-trading-management-api.exe` on the bind address from configuration and waits until `GET /api/v1/health` answers `200`. A live process whose storage is not ready is reported as a failure, not a success.
+4. Starts `tm-trading-agent.exe` with `--start all` to supervise the worker fleet, then waits for the service snapshots it reports.
 5. Launches the Dioxus Desktop UI (`tm-trading-desktop.exe`).
+
+The Host Agent checkpoint directory (`target\debug\data\agent`) is kept between runs. Nothing in `dev.ps1` deletes it; a worker that is blocked is recovered with `-RecoverWorker <service-instance-id>`. On exit the launcher stops only the processes it started, identified by their process IDs, and asks each to close on its own before any force is considered.
 
 ---
 
 ## 4. Production / Binary Distribution Launch
 
-If running from the packaged distribution (`dist/tm-trading-desktop-windows-x64/`):
+If running from the packaged distribution (`dist/tm-trading-windows-x64/`):
 1. Double-click `start-all-services.cmd`.
 2. This script:
    - Loads `.env`.

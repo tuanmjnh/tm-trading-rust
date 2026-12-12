@@ -17,11 +17,11 @@ impl Locale {
         }
     }
 
-    /// Reads the locale from the environment, defaulting to English.
+    /// Reads the locale from a configuration source, defaulting to English.
     #[must_use]
-    pub fn from_env() -> Self {
-        std::env::var("TM_TRADING_LOCALE")
-            .ok()
+    pub fn from_source(source: &dyn tm_trading_config::ConfigSource) -> Self {
+        source
+            .get("TM_TRADING_LOCALE")
             .and_then(|value| Self::parse(&value))
             .unwrap_or_default()
     }
@@ -50,6 +50,8 @@ pub struct UiStrings {
     pub loading: &'static str,
     pub no_services: &'static str,
     pub no_services_hint: &'static str,
+    pub config_error_title: &'static str,
+    pub config_error_hint: &'static str,
     pub operation: &'static str,
     pub operation_pending: &'static str,
     pub operation_none: &'static str,
@@ -479,6 +481,8 @@ impl UiStrings {
             loading: "Loading services…",
             no_services: "No services reported",
             no_services_hint: "The Agent has not reported a service yet.",
+            config_error_title: "Configuration could not be loaded. Using the process environment and safe defaults only.",
+            config_error_hint: "Correct the local configuration file, then restart. Details are written to startup.log.",
             operation: "Operation",
             operation_pending: "Waiting for the Agent to finish…",
             operation_none: "No operation has been requested yet.",
@@ -900,6 +904,8 @@ impl UiStrings {
             loading: "Đang tải dịch vụ…",
             no_services: "Chưa có dịch vụ nào",
             no_services_hint: "Agent chưa báo cáo dịch vụ nào.",
+            config_error_title: "Không tải được cấu hình. Chỉ dùng biến môi trường và giá trị mặc định an toàn.",
+            config_error_hint: "Hãy sửa tệp cấu hình cục bộ rồi khởi động lại. Chi tiết được ghi vào startup.log.",
             operation: "Thao tác",
             operation_pending: "Đang chờ Agent hoàn tất…",
             operation_none: "Chưa có thao tác nào được yêu cầu.",

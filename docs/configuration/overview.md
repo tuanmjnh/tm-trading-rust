@@ -17,9 +17,32 @@ The application runtime is composed of three tiers:
 ## 2. Configuration Sources & Precedence
 
 Configuration is resolved in the following priority order:
-1. **Process Environment Variables**: Exported in the running shell or injected by Windows launcher scripts.
-2. **Local `.env` File**: Placed at the repository root or application binary folder. Loaded automatically by launcher scripts (`scripts/dev.ps1`, `start-all-services.cmd`).
+1. **Process Environment Variables**: Exported in the running shell or injected by launcher scripts.
+2. **Local `.env` File**: Placed at the repository root or application binary folder.
 3. **Built-in Safe Defaults**: Documented default values compiled into the application binaries.
+
+### 2.1 One loader, one parse policy
+
+`scripts/lib/load-env.sh` (POSIX), `scripts/lib/load-env.ps1` (Windows), and `tm_trading_config::DotenvSource::parse_reader` (Rust) implement the same policy. A process never parses `.env` on its own, and no reader uses raw `std::env::var` for configured values; it reads through `CombinedSource`.
+
+| Rule | Behaviour |
+|---|---|
+| Encoding | UTF-8; a byte-order mark is stripped on line 1 only |
+| Line endings | CRLF and LF are both accepted |
+| Ignored lines | Blank lines, and lines whose first non-whitespace character is `#` |
+| `export` prefix | Case-insensitive `export ` prefix is removed, then the line is trimmed |
+| Delimiter | Only the first `=` separates the name from the value |
+| Trimming | The name and the value are trimmed |
+| Quotes | One matching surrounding pair is removed; interior `#`, `=`, quotes and spaces stay literal |
+| Names | Must match `^[A-Za-z_][A-Za-z0-9_]*$` |
+| Repeated names | The last definition wins; the replacement is recorded as a `DotenvDiagnostic` carrying the name and both line numbers, never a value |
+| Invalid lines | An empty name, a missing delimiter, or an invalid name fails with the 1-based line number |
+| Validation order | The whole file is validated before any value is applied |
+| Secrets | Names ending in `TOKEN`, `SECRET`, `PASSWORD`, `PASSPHRASE`, `CREDENTIAL`, `AUTH`, `APIKEY`, `API_KEY`, `KEY`, `DSN`, or `URI` are secret-shaped; credential values are reported as `[set]`, never printed |
+
+### 2.2 A malformed file is an error, not a silent default
+
+`CombinedSource::load()` is the fallible entry point: an unreadable or malformed `.env` returns `ConfigError`. A configuration failure exits with code **78** (`EX_CONFIG`) — `tm_trading_config::CONFIGURATION_EXIT_CODE`, `tm_trading_agent_protocol::WORKER_CONFIGURATION_EXIT_CODE`, `TM_ENV_EXIT_CONFIGURATION` — so a launcher and the Host Agent both distinguish "bad configuration" from "runtime failure". A GUI cannot exit 78 usefully, so Desktop keeps running on the process environment plus safe defaults and reports the failure in the log, in `startup.log` next to the data directory, and in a user-interface banner. The error text names variables and line numbers only; it never contains a value.
 
 ---
 
@@ -47,4 +70,4 @@ To prevent credential leakage and accidental privilege escalation:
   - `RESEARCH_WORKER_ENVIRONMENT`: Database URI, allow-insecure-dev, research symbols, methods, intervals, source-of-truth.
   - `NEWS_WORKER_ENVIRONMENT`: Database URI, allow-insecure-dev, limits, source-of-truth.
   - `AI_WORKER_ENVIRONMENT`: Database URI, allow-insecure-dev, lease intervals, plus credentials matching `TM_TRADING_AI_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`.
-  - `NOTIFICATION_WORKER_ENVIRONMENT`: Database URI, allow-insecure-dev, claim intervals, `TM_TRADING_TELEGRAM_*`, `TM_TELEGRAM_*`.
+  - `NOTIFICATION_WORKER_ENVIRONMENT`: Database URI, allow-insecure-dev, claim intervals, `TM_TRADING_TELEGRAM_*`.

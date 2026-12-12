@@ -2,6 +2,10 @@
 # ==============================================================================
 # TM Trading Rust - Universal Multi-Platform Build & Packaging Script
 # Supports: Linux (x86_64, aarch64), macOS (Intel, Apple Silicon), and Windows (MSYS/Git Bash)
+#
+# The packaged launcher is the same file the repository runs. Copying instead of
+# generating inline keeps one implementation of startup order, health waiting, and
+# PID-scoped shutdown for both the source tree and the released package.
 # ==============================================================================
 
 set -euo pipefail
@@ -63,24 +67,16 @@ if [ -z "${VERSION}" ]; then
 fi
 echo "Target release version: v${VERSION}"
 
-# 3. Check prerequisites on Linux
-if [[ "${PLATFORM}" == linux* ]]; then
-  echo "[1/5] Checking Linux native build dependencies..."
-  if ! command -v pkg-config >/dev/null 2>&1; then
-    echo "Warning: pkg-config not found. Make sure build-essential/base-devel is installed."
-  fi
-fi
-
-# 4. Build release binaries
+# 3. Build release binaries
 SKIP_BUILD="${1:-}"
+echo "[1/5] Compiling release binaries (cargo build --workspace --release)..."
 if [ "${SKIP_BUILD}" != "--skip-build" ]; then
-  echo "[2/5] Compiling release binaries (cargo build --workspace --release)..."
   cargo build --workspace --release
 else
-  echo "[2/5] Skipping build step (--skip-build specified)..."
+  echo "[1/5] Skipping build step (--skip-build specified)..."
 fi
 
-# 5. Prepare staging directory
+# 4. Prepare staging directory
 DIST_DIR="${REPO_ROOT}/dist"
 STAGE_DIR="${DIST_DIR}/tm-trading-${PLATFORM}"
 ARCHIVE_NAME="tm-trading-${PLATFORM}-v${VERSION}.${ARCHIVE_EXT}"
@@ -89,9 +85,13 @@ SHA_PATH="${DIST_DIR}/${ARCHIVE_NAME}.sha256"
 
 rm -rf "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}/bin"
-mkdir -p "${STAGE_DIR}/data"
+mkdir -p "${STAGE_DIR}/data/agent"
+mkdir -p "${STAGE_DIR}/logs"
+mkdir -p "${STAGE_DIR}/scripts/lib"
 
-echo "[3/5] Collecting binaries into staging directory..."
+# 5. Collect executables. A missing release binary is a package failure, not a
+#    warning-and-continue: every worker and service must ship together.
+echo "[2/5] Collecting release binaries into staging directory..."
 BINARIES=(
   "tm-trading-desktop"
   "tm-trading-management-api"
@@ -113,22 +113,21 @@ for BIN in "${BINARIES[@]}"; do
     chmod +x "${STAGE_DIR}/bin/${BIN_FILE}"
     echo "  + Included: ${BIN_FILE}"
   else
-    echo "  ! Warning: Binary not found: ${SRC_PATH}"
+    echo "  [ERROR] Required binary missing from release folder: ${BIN_FILE}" >&2
+    exit 1
   fi
 done
 
-# 6. Add configuration template & launch scripts
-echo "[4/5] Adding launch scripts and configuration templates..."
+# 6. Add configuration template, README, and the canonical launchers.
+echo "[3/5] Adding configuration template, README, and launch scripts..."
 
-cat << 'EOF' > "${STAGE_DIR}/.env.example"
-# TM Trading Desktop & Local Services Configuration
-TM_TRADING_API_URL=http://127.0.0.1:8787
-TM_TRADING_LOCAL_API_TOKEN=tm-local-dev-token
-TM_TRADING_AGENT_API_TOKEN=tm-local-agent-token
-TM_TRADING_LOCALE=vi
-TM_LOG_FORMAT=compact
-TM_TRADING_DATA_DIR=data
-EOF
+CANONICAL_ENV_EXAMPLE="${REPO_ROOT}/.env.example"
+if [ ! -f "${CANONICAL_ENV_EXAMPLE}" ]; then
+  echo "  [ERROR] Canonical configuration template not found: ${CANONICAL_ENV_EXAMPLE}" >&2
+  exit 1
+fi
+cp "${CANONICAL_ENV_EXAMPLE}" "${STAGE_DIR}/.env.example"
+echo "  + Copied canonical .env.example"
 
 cat << EOF > "${STAGE_DIR}/README.txt"
 ========================================================================
@@ -137,92 +136,113 @@ cat << EOF > "${STAGE_DIR}/README.txt"
 ========================================================================
 
 SYSTEM PREREQUISITES:
+  - Windows: Windows 10/11 x64 with Microsoft Edge WebView2 Evergreen.
   - Linux: webkit2gtk-4.1 / gtk3 packages installed.
   - macOS: macOS 11+ (Big Sur or newer).
-  - Windows: Windows 10/11 x64 with Microsoft Edge WebView2 Evergreen.
+
+INSTALLED LAYOUT:
+  bin/                  All release executables (desktop, management API,
+                        agent, and every worker).
+  data/agent/           Host Agent state directory.
+  logs/                 Runtime logs written by the launchers.
+  scripts/              The same launcher and library scripts the repository
+                        runs; nothing is generated inline at package time.
+  .env.example          Canonical configuration template, copied verbatim.
 
 QUICK START:
-  1. Copy '.env.example' to '.env' and adjust tokens if desired.
-  2. Run './start-all-services.sh' (or 'start-all-services.cmd' on Windows)
-     to launch Management API and Desktop Control Center.
+  1. Copy '.env.example' to '.env' and set the required local tokens named in
+     it. Values are never shipped with the release.
+  2. Run './start-all-services.sh' (Windows: 'start-all-services.cmd') to
+     launch the Management API, Host Agent, workers, and Desktop Control
+     Center. Readiness is verified via the API health endpoint before the
+     desktop opens.
   3. Or run './start-desktop-only.sh' to connect to an existing server.
+  4. Inspect and stop the installation with 'status-services.sh' and
+     'stop-all-services.sh'; 'doctor.sh' runs a read-only health audit.
+
+LAUNCHER SCRIPTS (root of the package):
+  start-all-services   Start Management API, agent, workers, and desktop.
+  start-desktop-only   Start only the Desktop Control Center.
+  status-services      Show desired, observed, and readiness state per service.
+  stop-all-services    Gracefully stop the PIDs this installation started.
+  doctor               Read-only health audit of the installation.
+  Windows users run the matching '.cmd' wrappers.
+
+EXIT CODES:
+  78   Configuration error: a required value is missing or invalid. Fix .env
+       and re-run; the services are not started on a configuration failure.
+  0    Success.
 
 SECURITY & PRODUCT BOUNDARY:
   - This system is strictly read-only and information-first.
-  - Live order execution and broker trading credentials are intentionally omitted.
+  - Live order execution and broker trading credentials are intentionally
+    omitted.
   - Management API binds strictly to loopback (127.0.0.1).
+  - Shutdown is scoped to the PIDs recorded in data/pids.json for this
+    installation; it never force-kills unrelated tm-trading processes.
 ========================================================================
 EOF
 
-if [[ "${PLATFORM}" == windows* ]]; then
-  # Windows batch files
-  cat << 'EOF' > "${STAGE_DIR}/start-all-services.cmd"
-@echo off
-title TM Trading Desktop & Services
-setlocal
-cd /d "%~dp0"
-if exist ".env" (
-    for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
-        set "%%A=%%B"
-    )
-)
-if "%TM_TRADING_API_URL%"=="" set "TM_TRADING_API_URL=http://127.0.0.1:8787"
-if "%TM_TRADING_LOCAL_API_TOKEN%"=="" set "TM_TRADING_LOCAL_API_TOKEN=tm-local-dev-token"
-
-echo Starting Management API Server in background...
-start "TM Trading Management API" /min "%~dp0bin\tm-trading-management-api.exe"
-timeout /t 2 /nobreak >nul
-echo Launching TM Trading Control Center...
-start "" "%~dp0bin\tm-trading-desktop.exe"
-exit /b 0
-EOF
-
-  cat << 'EOF' > "${STAGE_DIR}/start-desktop-only.cmd"
-@echo off
-title TM Trading Control Center
-setlocal
-cd /d "%~dp0"
-start "" "%~dp0bin\tm-trading-desktop.exe"
-exit /b 0
-EOF
-else
-  # POSIX shell scripts for Linux & macOS
-  cat << 'EOF' > "${STAGE_DIR}/start-all-services.sh"
-#!/usr/bin/env bash
-set -e
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "${DIR}"
-
-if [ -f ".env" ]; then
-  export $(grep -v '^#' .env | xargs)
+CANONICAL_SCRIPTS="${REPO_ROOT}/scripts"
+if [ ! -f "${CANONICAL_SCRIPTS}/lib/load-env.ps1" ]; then
+  echo "  [ERROR] Canonical script library not found under ${CANONICAL_SCRIPTS}" >&2
+  exit 1
 fi
 
-export TM_TRADING_API_URL="${TM_TRADING_API_URL:-http://127.0.0.1:8787}"
-export TM_TRADING_LOCAL_API_TOKEN="${TM_TRADING_LOCAL_API_TOKEN:-tm-local-dev-token}"
+LIB_FILES=(
+  "load-env.ps1"
+  "load-env.sh"
+  "runtime.ps1"
+  "runtime.sh"
+  "preflight.ps1"
+  "preflight.sh"
+)
+for LIB in "${LIB_FILES[@]}"; do
+  SRC="${CANONICAL_SCRIPTS}/lib/${LIB}"
+  if [ -f "${SRC}" ]; then
+    cp "${SRC}" "${STAGE_DIR}/scripts/lib/"
+    echo "  + Copied scripts/lib/${LIB}"
+  fi
+done
 
-echo "Starting Management API server in background..."
-"${DIR}/bin/tm-trading-management-api" > "${DIR}/api.log" 2>&1 &
-API_PID=$!
-echo "Management API PID: ${API_PID}"
+LAUNCHER_FILES=(
+  "start-all-services.ps1"
+  "start-desktop-only.ps1"
+  "stop-all-services.ps1"
+  "status-services.ps1"
+  "doctor.ps1"
+  "dev.ps1"
+  "start-all-services.sh"
+  "start-desktop-only.sh"
+  "stop-all-services.sh"
+  "status-services.sh"
+  "doctor.sh"
+  "dev.sh"
+)
+for LAUNCHER in "${LAUNCHER_FILES[@]}"; do
+  SRC="${CANONICAL_SCRIPTS}/${LAUNCHER}"
+  if [ -f "${SRC}" ]; then
+    cp "${SRC}" "${STAGE_DIR}/scripts/"
+    echo "  + Copied scripts/${LAUNCHER}"
+  fi
+done
 
-sleep 2
+for SH in start-all-services.sh start-desktop-only.sh stop-all-services.sh status-services.sh doctor.sh dev.sh; do
+  chmod +x "${STAGE_DIR}/scripts/${SH}"
+done
 
-echo "Launching TM Trading Desktop..."
-"${DIR}/bin/tm-trading-desktop"
-EOF
-  chmod +x "${STAGE_DIR}/start-all-services.sh"
-
-  cat << 'EOF' > "${STAGE_DIR}/start-desktop-only.sh"
-#!/usr/bin/env bash
-set -e
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-"${DIR}/bin/tm-trading-desktop"
-EOF
-  chmod +x "${STAGE_DIR}/start-desktop-only.sh"
+if [[ "${PLATFORM}" == windows* ]]; then
+  for WRAPPER in start-all-services.cmd start-desktop-only.cmd stop-all-services.cmd status-services.cmd doctor.cmd; do
+    SRC="${CANONICAL_SCRIPTS}/${WRAPPER}"
+    if [ -f "${SRC}" ]; then
+      cp "${SRC}" "${STAGE_DIR}/"
+      echo "  + Copied ${WRAPPER}"
+    fi
+  done
 fi
 
 # 7. Compress into archive
-echo "[5/5] Packaging distribution archive (${ARCHIVE_NAME})..."
+echo "[4/5] Packaging distribution archive (${ARCHIVE_NAME})..."
 rm -f "${ARCHIVE_PATH}"
 
 if [ "${ARCHIVE_EXT}" = "zip" ]; then
@@ -236,6 +256,7 @@ else
 fi
 
 # 8. Calculate SHA-256 Checksum
+echo "[5/5] Calculating SHA-256 checksum..."
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "${DIST_DIR}" && sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256")
 elif command -v shasum >/dev/null 2>&1; then

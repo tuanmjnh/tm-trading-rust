@@ -209,7 +209,6 @@ Current defaults and variables:
 |---|---|---|
 | `TM_ENVIRONMENT` | `development` | Runtime environment |
 | `TM_DEPLOYMENT_MODE` | `local` | `local` enforces loopback API binding; `remote` permits an explicit non-loopback bind |
-| `TM_API_BIND` | `127.0.0.1:4101` | Local API loopback bind |
 | `TM_API_PREFIX` | `/api/v1` | Public API prefix |
 | `TM_DATABASE_URI` | `mongodb://127.0.0.1:27017/?tls=true` | MongoDB connection |
 | `TM_DATABASE_NAME` | `tm-trading-rust` | MongoDB database name |
@@ -319,7 +318,7 @@ The Agent now captures heartbeat timestamps, bounded log tails, exit codes, rest
 - [x] Add Microsoft Edge WebView2 runtime detection and pre-flight verification on Windows hosts (`apps/desktop/src/webview2_check.rs`).
 - [x] Integrate System & Runtime Diagnostics panel into Desktop Control Center with bilingual EN/VI strings.
 - [x] Build configuration backup and restore tooling with SHA-256 cryptographic checksums, tamper protection, and merge/overwrite options (`/api/v1/system/backup/export`, `verify`, `restore`).
-- [x] Create automated PowerShell Windows release packaging tool (`scripts/package-desktop-windows.ps1`) producing standalone `.zip` distribution with `.sha256` checksums.
+- [x] Create automated multi-platform release packaging tool (`scripts/package.ps1`) producing standalone `.zip`/`.tar.gz` distributions with `.sha256` checksums; the Windows-only compatibility entry `scripts/package-desktop-windows.ps1` delegates to it.
 - [x] Publish comprehensive Windows deployment guide (`docs/deployment/desktop-windows.md`) and operational runbooks for diagnostics, backups, and packaging (`docs/operations/runbooks.md`).
 - [x] Run Windows crash, restart, readiness, and graceful-shutdown drills.
 

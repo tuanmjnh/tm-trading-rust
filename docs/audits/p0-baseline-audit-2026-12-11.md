@@ -47,7 +47,7 @@ about that, and §5 below shows why.
 | `scripts/dev.sh` | POSIX dev launcher | Parallel implementation, hard-coded env values, no readiness probe at all |
 | `scripts/package.ps1` | Cross-platform packager | Writes `TM_TRADING_AGENT_API_TOKEN` (§4), a reduced env template, start script that does not launch the Agent |
 | `scripts/package.sh` | POSIX packager | Same `TM_TRADING_AGENT_API_TOKEN` defect |
-| `scripts/package-desktop-windows.ps1` | Windows x64 packager | Generates its own `load-env.cmd` / `start-all-services.cmd` / `stop-all-services.cmd`; TCP readiness only; `taskkill /F` shutdown |
+| `scripts/package-desktop-windows.ps1` | Windows x64 packager | Legacy name retained; now delegates to canonical `scripts/package.ps1` and generates no inline launchers (fixed in commit 2) |
 | `start-all-services.cmd` | Repo-root launcher | `.env` parse is naive (§5.5); fixed `timeout /t 2` instead of readiness wait; no status or stop counterpart at repo root |
 | `scripts/clean.ps1`, `scripts/clean.sh` | Cleanup | Not audited in P0 scope |
 
@@ -230,7 +230,7 @@ that way.
 | D4 | `dev.ps1` deletes Agent state on every start | `dev.ps1:173-180` | 3 |
 | D5 | No service inventory / blocked reason exposed by Agent or API | `supervisor-core/src/lib.rs:105-115`; `system.rs:73-102` | 3 |
 | D6 | Readiness proven by TCP connect or fixed sleep, never by `GET /api/v1/health` | `dev.ps1:155-164`; `start-all-services.cmd:19` | 4 |
-| D7 | Forced `Stop-Process -Force` / `taskkill /F` shutdown | `dev.ps1:264-271`; `package-desktop-windows.ps1` | 4 |
+| D7 | Forced `Stop-Process -Force` / `taskkill /F` shutdown | `dev.ps1:264-271`; `package-desktop-windows.ps1` | 4 (`dev.ps1`); 2 (packager) |
 | D8 | Dashboard Market metrics are arithmetic and a wall-clock timestamp | `system.rs:110-116` | 5 |
 | D9 | `research.total_events` floored to `1` and window-labelled as total | `system.rs:145` | 5 |
 | D10 | No `doctor.ps1` / `status-services.cmd` preflight | File listing | 6 |

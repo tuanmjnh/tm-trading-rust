@@ -10,8 +10,14 @@ if exist ".env" (
 )
 
 if "%TM_TRADING_API_URL%"=="" set "TM_TRADING_API_URL=http://127.0.0.1:8787"
-if "%TM_TRADING_LOCAL_API_TOKEN%"=="" set "TM_TRADING_LOCAL_API_TOKEN=local-dev-operator-token"
-if "%TM_TRADING_AGENT_TOKEN%"=="" set "TM_TRADING_AGENT_TOKEN=local-dev-agent-token"
+if "%TM_TRADING_LOCAL_API_TOKEN%"=="" (
+    echo [ERROR] TM_TRADING_LOCAL_API_TOKEN is not set. Define it in .env.
+    exit /b 78
+)
+if "%TM_TRADING_AGENT_TOKEN%"=="" (
+    echo [ERROR] TM_TRADING_AGENT_TOKEN is not set. Define it in .env.
+    exit /b 78
+)
 
 echo Starting Management API Server in background...
 start "TM Trading Management API" /min "%~dp0target\debug\tm-trading-management-api.exe"

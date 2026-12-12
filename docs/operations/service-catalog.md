@@ -301,10 +301,12 @@ The worker is opt-in and supervised by the Host Agent. It runs continuously to d
 | `TM_DATABASE_URI` | TLS MongoDB connection URI (or plain `mongodb://` when `TM_STORAGE_ALLOW_INSECURE_DEV=1`) |
 | `TM_DATABASE_NAME` | Database name, default `tm-trading-rust` |
 | `TM_STORAGE_ALLOW_INSECURE_DEV` | `1`/`true` permits non-TLS local development connections |
-| `TM_TELEGRAM_BOT_TOKEN` | Telegram Bot token for sending messages; strictly secret-redacted in all logs and diagnostics (optional in dev mode) |
-| `TM_TRADING_NOTIFICATIONS_POLL_MS` | Delay between outbox queue polling passes, default `2000` |
-| `TM_TRADING_NOTIFICATIONS_LEASE_MS` | Duration of the distributed lease claimed on an outbox item, default `30000` |
-| `TM_TRADING_NOTIFICATIONS_MAX_ATTEMPTS` | Maximum retry attempts before marking an item dead-letter, default `5` |
+| `TM_TRADING_TELEGRAM_BOT_TOKEN` | Telegram Bot token for sending messages; strictly secret-redacted in all logs and diagnostics (optional in dev mode) |
+| `TM_TRADING_NOTIFICATION_CLAIM_MS` | Delay between outbox queue claim passes, default `5000` |
+| `TM_TRADING_NOTIFICATION_HEARTBEAT_MS` | Heartbeat interval reported to the Host Agent, default `5000` |
+| `TM_TRADING_NOTIFICATION_LEASE_MS` | Duration of the distributed lease claimed on an outbox item, default `60000` |
+
+The dead-letter attempt cap is not configurable: `DEFAULT_OUTBOX_MAX_ATTEMPTS` in `tm-trading-domain` moves an item to dead-letter after 6 attempts.
 
 ### Readiness evidence
 

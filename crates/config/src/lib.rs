@@ -1,6 +1,7 @@
 mod config;
 
 pub use config::{
-    ApiConfig, AppConfig, ConfigError, ConfigSource, DatabaseConfig, DeploymentMode, Environment,
-    EnvironmentSource, HubConfig, LogFormat,
+    ApiConfig, AppConfig, CONFIGURATION_EXIT_CODE, CombinedSource, ConfigError, ConfigSource,
+    DatabaseConfig, DeploymentMode, DotenvDiagnostic, DotenvSource, Environment, EnvironmentSource,
+    HubConfig, LogFormat,
 };

@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tm_trading_agent::{Agent, AgentError};
-use tm_trading_config::LogFormat;
+use tm_trading_config::{
+    CONFIGURATION_EXIT_CODE, CombinedSource, ConfigError, ConfigSource, LogFormat,
+};
 use tm_trading_supervisor_core::WorkerRegistry;
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -17,17 +19,22 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("[agent] {error}");
+            if error.downcast_ref::<ConfigError>().is_some() {
+                return ExitCode::from(u8::try_from(CONFIGURATION_EXIT_CODE).unwrap_or(78));
+            }
             ExitCode::FAILURE
         }
     }
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let log_format = LogFormat::from_env()?;
+    let source = CombinedSource::load()?;
+    let log_format = LogFormat::from_source(&source)?;
     tm_trading_observability::init(log_format)?;
+    report_dotenv_diagnostics(&source);
 
-    let cli = Cli::parse()?;
-    let api = management_api(&cli).await?;
+    let cli = Cli::parse(&source)?;
+    let api = management_api(&cli, &source).await?;
     let worker_dir = cli.worker_dir.unwrap_or_else(default_worker_dir);
     let state_dir = cli
         .state_dir
@@ -38,13 +45,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         state_dir,
         WorkerRegistry::local_with_version(
             WORKER_EXECUTABLE_VERSION,
-            worker_enabled("TM_TRADING_MARKET_WORKER_ENABLED"),
-            worker_enabled("TM_TRADING_RESEARCH_WORKER_ENABLED"),
-            worker_enabled("TM_TRADING_NEWS_WORKER_ENABLED"),
-            worker_enabled("TM_TRADING_AI_WORKER_ENABLED"),
-            worker_enabled("TM_TRADING_NOTIFICATION_WORKER_ENABLED"),
+            worker_enabled(&source, "TM_TRADING_MARKET_WORKER_ENABLED"),
+            worker_enabled(&source, "TM_TRADING_RESEARCH_WORKER_ENABLED"),
+            worker_enabled(&source, "TM_TRADING_NEWS_WORKER_ENABLED"),
+            worker_enabled(&source, "TM_TRADING_AI_WORKER_ENABLED"),
+            worker_enabled(&source, "TM_TRADING_NOTIFICATION_WORKER_ENABLED"),
         ),
     )?;
+    agent.set_config_source(source);
     agent.spawn_shutdown_listener();
     if let Some(crash_after_ms) = cli.crash_after_ms {
         agent.enable_crash_drill(crash_after_ms);
@@ -103,15 +111,29 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Reports repeated `.env` definitions by name and line numbers only, never by value.
+fn report_dotenv_diagnostics(source: &CombinedSource) {
+    for diagnostic in source.diagnostics() {
+        tracing::warn!(
+            name = %diagnostic.name,
+            replaced_line = diagnostic.replaced_line,
+            kept_line = diagnostic.kept_line,
+            "duplicate .env definition; the later definition wins"
+        );
+    }
+}
+
 /// Builds the Management API client when the command channel is configured.
 async fn management_api(
     cli: &Cli,
+    source: &dyn ConfigSource,
 ) -> Result<Option<tm_trading_agent::ManagementApiClient>, Box<dyn std::error::Error>> {
     let Some(api_url) = cli.api_url.as_ref() else {
         return Ok(None);
     };
-    let token = env::var("TM_TRADING_AGENT_TOKEN")
-        .map_err(|_| "TM_TRADING_AGENT_TOKEN must be set when --api-url is used")?;
+    let token = source
+        .get("TM_TRADING_AGENT_TOKEN")
+        .ok_or("TM_TRADING_AGENT_TOKEN must be set when --api-url is used")?;
     Ok(Some(tm_trading_agent::ManagementApiClient::new(
         api_url,
         &token,
@@ -185,14 +207,16 @@ struct Cli {
 }
 
 impl Cli {
-    fn parse() -> Result<Self, Box<dyn std::error::Error>> {
-        let mut agent_id = env::var("TM_AGENT_ID").unwrap_or_else(|_| "local-agent".to_owned());
-        let mut worker_dir = env::var("TM_WORKER_DIR").ok().map(PathBuf::from);
-        let mut state_dir = env::var("TM_AGENT_STATE_DIR").ok().map(PathBuf::from);
+    fn parse(source: &dyn ConfigSource) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut agent_id = source
+            .get("TM_AGENT_ID")
+            .unwrap_or_else(|| "local-agent".to_owned());
+        let mut worker_dir = source.get("TM_WORKER_DIR").map(PathBuf::from);
+        let mut state_dir = source.get("TM_AGENT_STATE_DIR").map(PathBuf::from);
         let mut service_id = "sample-worker".to_owned();
         let mut self_test = false;
         let mut crash_after_ms = None;
-        let mut api_url = env::var("TM_TRADING_API_URL").ok();
+        let mut api_url = source.get("TM_TRADING_API_URL");
         let mut arguments = env::args().skip(1);
 
         while let Some(argument) = arguments.next() {
@@ -269,13 +293,11 @@ fn default_worker_dir() -> PathBuf {
 
 /// Domain workers are registered only when explicitly enabled, so a default installation
 /// does not run a service that cannot collect or scan anything.
-fn worker_enabled(name: &str) -> bool {
-    env::var(name)
-        .map(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes"
-            )
-        })
-        .unwrap_or(false)
+fn worker_enabled(source: &dyn ConfigSource, name: &str) -> bool {
+    source.get(name).is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        )
+    })
 }

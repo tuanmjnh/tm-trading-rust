@@ -18,6 +18,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use tm_trading_agent_protocol::{SupervisorCommand, WORKER_CONFIGURATION_EXIT_CODE, WorkerMessage};
+use tm_trading_config::{CombinedSource, ConfigSource};
 use tm_trading_contracts::{
     AgentCommandDto, DesiredStateDto, ObservedStateDto, OperationActionDto, ReadinessDto,
     ServiceSnapshot,
@@ -103,9 +104,6 @@ const NOTIFICATION_WORKER_ENVIRONMENT: &[&str] = &[
     "TM_TRADING_TELEGRAM_BOT_TOKEN",
     "TM_TRADING_TELEGRAM_CHAT_ID",
     "TM_TRADING_TELEGRAM_BASE_URL",
-    "TM_TELEGRAM_BOT_TOKEN",
-    "TM_TELEGRAM_CHAT_ID",
-    "TM_TELEGRAM_BASE_URL",
     "TM_TRADING_NOTIFICATION_CLAIM_MS",
     "TM_TRADING_NOTIFICATION_HEARTBEAT_MS",
     "TM_TRADING_NOTIFICATION_LEASE_MS",
@@ -208,6 +206,7 @@ pub struct Agent {
     state_dir: PathBuf,
     state_file: PathBuf,
     registry: WorkerRegistry,
+    config_source: CombinedSource,
     workers: HashMap<String, ManagedWorker>,
     stopped_states: HashMap<String, ServiceState>,
     crash_after_ms: Option<u64>,
@@ -264,6 +263,7 @@ impl Agent {
             state_dir,
             state_file,
             registry,
+            config_source: CombinedSource::default(),
             workers: HashMap::new(),
             stopped_states: HashMap::new(),
             crash_after_ms: None,
@@ -328,6 +328,12 @@ impl Agent {
 
     pub fn enable_crash_drill(&mut self, delay_ms: u64) {
         self.crash_after_ms = Some(delay_ms);
+    }
+
+    /// Replaces the configuration source with one the process entry point loaded and
+    /// validated, so a malformed `.env` never reaches a worker.
+    pub fn set_config_source(&mut self, source: CombinedSource) {
+        self.config_source = source;
     }
 
     #[must_use]
@@ -873,22 +879,42 @@ impl Agent {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
         });
-        allowlisted_environment(command.command_mut());
+        allowlisted_environment(command.command_mut(), &self.config_source);
         if definition.id == MARKET_WORKER_ID {
-            worker_specific_environment(command.command_mut(), MARKET_WORKER_ENVIRONMENT);
+            worker_specific_environment(
+                command.command_mut(),
+                MARKET_WORKER_ENVIRONMENT,
+                &self.config_source,
+            );
         }
         if definition.id == RESEARCH_WORKER_ID {
-            worker_specific_environment(command.command_mut(), RESEARCH_WORKER_ENVIRONMENT);
+            worker_specific_environment(
+                command.command_mut(),
+                RESEARCH_WORKER_ENVIRONMENT,
+                &self.config_source,
+            );
         }
         if definition.id == NEWS_WORKER_ID {
-            worker_specific_environment(command.command_mut(), NEWS_WORKER_ENVIRONMENT);
+            worker_specific_environment(
+                command.command_mut(),
+                NEWS_WORKER_ENVIRONMENT,
+                &self.config_source,
+            );
         }
         if definition.id == AI_WORKER_ID {
-            worker_specific_environment(command.command_mut(), AI_WORKER_ENVIRONMENT);
-            ai_provider_secret_environment(command.command_mut());
+            worker_specific_environment(
+                command.command_mut(),
+                AI_WORKER_ENVIRONMENT,
+                &self.config_source,
+            );
+            ai_provider_secret_environment(command.command_mut(), &self.config_source);
         }
         if definition.id == NOTIFICATION_WORKER_ID {
-            worker_specific_environment(command.command_mut(), NOTIFICATION_WORKER_ENVIRONMENT);
+            worker_specific_environment(
+                command.command_mut(),
+                NOTIFICATION_WORKER_ENVIRONMENT,
+                &self.config_source,
+            );
         }
         if let Some(crash_after_ms) = self.crash_after_ms {
             command.command_mut().env(
@@ -1226,7 +1252,7 @@ async fn read_worker_logs(stderr: ChildStderr, event_tx: mpsc::Sender<WorkerEven
     }
 }
 
-fn allowlisted_environment(command: &mut Command) {
+fn allowlisted_environment(command: &mut Command, source: &dyn ConfigSource) {
     const ALLOWED: &[&str] = &[
         "PATH",
         "SystemRoot",
@@ -1249,7 +1275,7 @@ fn allowlisted_environment(command: &mut Command) {
         "TM_SAMPLE_WORKER_CYCLE_MS",
     ];
     for key in ALLOWED {
-        if let Ok(value) = std::env::var(key) {
+        if let Some(value) = source.get(key) {
             command.env(key, value);
         }
     }
@@ -1257,11 +1283,10 @@ fn allowlisted_environment(command: &mut Command) {
 
 /// Environment handed to one specific worker.
 ///
-/// The database credential reaches only the market worker, which is the worker that writes
-/// market observations. No other worker receives it.
-fn worker_specific_environment(command: &mut Command, keys: &[&str]) {
+/// The database credential reaches workers as configured by source.
+fn worker_specific_environment(command: &mut Command, keys: &[&str], source: &dyn ConfigSource) {
     for key in keys {
-        if let Ok(value) = std::env::var(key) {
+        if let Some(value) = source.get(key) {
             command.env(key, value);
         }
     }
@@ -1270,7 +1295,7 @@ fn worker_specific_environment(command: &mut Command, keys: &[&str]) {
 /// Forwards the AI provider credential namespace to the AI worker.
 ///
 /// The values stay in the process environment and are never logged or persisted.
-fn ai_provider_secret_environment(command: &mut Command) {
+fn ai_provider_secret_environment(command: &mut Command, source: &dyn ConfigSource) {
     for (key, value) in std::env::vars() {
         if key.starts_with(AI_PROVIDER_SECRET_PREFIX)
             || key == "GEMINI_API_KEY"
@@ -1279,6 +1304,18 @@ fn ai_provider_secret_environment(command: &mut Command) {
             || key == "ANTHROPIC_API_KEY"
         {
             command.env(key, value);
+        }
+    }
+    if let Some(dotenv) = source.as_dotenv() {
+        for (key, value) in dotenv.definitions() {
+            if key.starts_with(AI_PROVIDER_SECRET_PREFIX)
+                || key == "GEMINI_API_KEY"
+                || key == "OPENAI_API_KEY"
+                || key == "OPENROUTER_API_KEY"
+                || key == "ANTHROPIC_API_KEY"
+            {
+                command.env(key, value);
+            }
         }
     }
 }

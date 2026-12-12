@@ -61,10 +61,10 @@ The desktop application performs pre-flight verification at startup and displays
 You can run the entire system in a single command, or manually in separate terminals.
 
 ### 3.1. Unified 1-Click Dev Runner (`scripts/dev.ps1`)
-The fastest way to develop: it automatically launches the `tm-trading-management-api` backend in the background if not already active, sets up local tokens, and opens the Desktop UI:
+The fastest way to develop: it loads `.env` through `scripts\lib\load-env.ps1`, builds the workspace binaries, starts `tm-trading-management-api` and waits for `GET /api/v1/health`, starts the Host Agent, waits for its service snapshots, then opens the Desktop UI:
 
 ```powershell
-# Default: Starts backend API (if needed) and opens Desktop UI
+# Default: Starts API and Host Agent, then opens Desktop UI
 .\scripts\dev.ps1
 
 # With live Auto-Reload watching on UI file changes:
@@ -72,7 +72,15 @@ The fastest way to develop: it automatically launches the `tm-trading-management
 
 # Choose initial language:
 .\scripts\dev.ps1 -Locale en
+
+# Use the binaries already in target\debug:
+.\scripts\dev.ps1 -SkipBuild
+
+# Desktop only, against an API that is already running:
+.\scripts\dev.ps1 -WithBackend:$false
 ```
+
+`.\scripts\dev.ps1 -?` lists every parameter. The runner hard-codes no token, database URI, or worker setting; those come from the process environment or `.env`, and a missing required name exits with code 78 without printing a value.
 
 ### 3.2. Manual Multi-Terminal Runner
 If you prefer running components in isolated terminals:
@@ -107,30 +115,34 @@ The **Management API (`apps/management-api`)** and **Desktop UI (`apps/desktop`)
 
 ## 4. Automated Windows Packaging Tool
 
-The project includes an automated PowerShell release packager: [`scripts/package-desktop-windows.ps1`](../../scripts/package-desktop-windows.ps1).
+The project includes a canonical multi-platform release packager: [`scripts/package.ps1`](../../scripts/package.ps1) (PowerShell on Windows, Linux, and macOS). Windows callers that used the legacy name can still invoke [`scripts/package-desktop-windows.ps1`](../../scripts/package-desktop-windows.ps1), which delegates to `scripts/package.ps1`; new work should call the canonical entry point directly.
 
 ### Running the Packager
 
 ```powershell
 # From repository root in PowerShell:
-.\scripts\package-desktop-windows.ps1
+.\scripts\package.ps1
 ```
 
 To skip re-compiling if release binaries are already built:
 ```powershell
-.\scripts\package-desktop-windows.ps1 -SkipBuild
+.\scripts\package.ps1 -SkipBuild
 ```
+
+On Linux/macOS the POSIX twin `scripts/package.sh` produces the same layout (`.tar.gz` instead of `.zip`).
 
 ### Packaging Outputs
 The packaging script produces:
-1. Staging directory: `dist/tm-trading-desktop-windows-x64/`
-   - `bin/`: All compiled release binaries (`tm-trading-desktop.exe`, `tm-trading-management-api.exe`, `tm-trading-agent.exe`, workers).
-   - `.env.example`: Default environment variable configuration template.
-   - `README.txt`: Quick instructions and security notices.
-   - `start-all-services.cmd`: One-click startup for Management API & Desktop Control Center.
-   - `start-desktop-only.cmd`: Standalone launcher connecting to an existing server.
-2. Distribution zip: `dist/tm-trading-desktop-windows-x64-v0.1.0.zip`
-3. Integrity checksum: `dist/tm-trading-desktop-windows-x64-v0.1.0.zip.sha256`
+1. Staging directory: `dist/tm-trading-windows-x64/`
+   - `bin/`: All compiled release executables (`tm-trading-desktop.exe`, `tm-trading-management-api.exe`, `tm-trading-agent.exe`, and every worker). A missing release binary fails the package; the archive is never produced with a partial binary set.
+   - `data/agent/`: Host Agent state directory.
+   - `logs/`: Runtime logs written by the launchers.
+   - `scripts/`: The same launcher and library scripts the repository runs — nothing is generated inline at package time.
+   - `.env.example`: Canonical configuration template, copied verbatim.
+   - `README.txt`: Layout, prerequisites, launcher table, exit-code 78 convention, and the read-only product boundary.
+   - `start-all-services.cmd` / `start-desktop-only.cmd` / `status-services.cmd` / `stop-all-services.cmd` / `doctor.cmd`: Windows wrappers at the package root; POSIX users run the `.sh` launchers under `scripts/`.
+2. Distribution zip: `dist/tm-trading-windows-x64-v0.1.0.zip`
+3. Integrity checksum: `dist/tm-trading-windows-x64-v0.1.0.zip.sha256`
 
 ---
 
