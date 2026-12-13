@@ -271,10 +271,12 @@ jobs remain visible instead of being reported as successful.
 
 The AI Worker executable is a supervised process. It claims one durable job at a time,
 assembles owner-scoped evidence, runs the configured route, validates the model output,
-and asks storage to publish the briefing and complete the job in one MongoDB transaction.
-This path requires MongoDB to run as a replica set (including a single-node replica set)
-or a sharded cluster reached through `mongos`; a standalone `mongod` cannot complete an
-AI job.
+and asks storage to publish the briefing and complete the job. A replica set (a single-node
+replica set is enough) or a sharded cluster reached through `mongos` commits both writes in one
+transaction. A standalone `mongod` cannot, so it is accepted only when
+`TM_STORAGE_ALLOW_INSECURE_DEV` is set: the repository then publishes the briefing first and
+compare-and-swaps the job afterwards, and a completion that never became visible is reported as
+`OUTCOME_UNKNOWN`. The worker states which path it is on, on stderr, at startup.
 
 | Variable | Meaning |
 |---|---|
@@ -288,10 +290,12 @@ The Agent registers `ai-worker` in its static registry only when
 namespace to that worker alone. The worker is not given a shell command or an arbitrary
 executable.
 
-Before reporting readiness the worker verifies that MongoDB supports transactions and
-accepts the briefing-sink upsert used for publication. The sink probe runs inside a
-transaction that is deliberately aborted, so it verifies write authorization and schema
-acceptance without leaving a briefing document behind. The worker then runs one bounded
+Before reporting readiness the worker verifies that the deployment can carry the completion
+(there is transaction support, or the standalone allowance above) and accepts the briefing-sink
+upsert used for publication. On a replica set the sink probe runs inside a transaction that is
+deliberately aborted; on a standalone deployment it writes its own probe document and deletes it
+again. Either way the probe verifies write authorization and schema acceptance without leaving a
+briefing document behind. The worker then runs one bounded
 route execution through the configured `research_explanation` route within its attempt,
 timeout, and output budgets and validates the response against the briefing schema,
 including the aggregate model-output content limit. This readiness probe is billable.

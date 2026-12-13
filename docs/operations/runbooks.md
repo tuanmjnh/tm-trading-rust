@@ -172,7 +172,7 @@ cargo test -p tm-trading-storage --test mongo_ai_jobs -- --ignored
 
 The URI must be TLS-enabled and validate against the local trust store or the referenced CA file. Any `mongod` started with `--tlsMode requireTLS --tlsCertificateKeyFile <server.pem> --tlsCAFile <ca.pem> --tlsAllowConnectionsWithoutCertificates` works; the certificate must carry `localhost` as a subject alternative name.
 
-Without `TM_TRADING_TEST_MONGODB_URI` the ordinary live-store tests return immediately and print `skipped`, so a green run is not evidence that a store works. The AI job transaction suite is explicitly ignored by default and fails immediately when selected without the URI. The live runs above are the evidence.
+Without `TM_TRADING_TEST_MONGODB_URI` the ordinary live-store tests return immediately and print `skipped`, so a green run is not evidence that a store works. The AI job suite is explicitly ignored by default and fails immediately when selected without the URI. It runs on either deployment: with transaction support it asserts the rollback, on a standalone `mongod` it asserts the briefing-first path, and it prints which one it ran on. The live runs above are the evidence.
 
 ## Snapshot projection behaviour
 
@@ -275,9 +275,12 @@ $env:TM_TRADING_TEST_MONGODB_URI = "mongodb://localhost:27018/?tls=true&tlsCAFil
 cargo test -p tm-trading-storage --test mongo_candles
 ```
 
-A multi-candle batch runs in one transaction. The test forces the second candle of a batch to
-fail and asserts the first is rolled back. Transactions require the MongoDB deployment to run as
-a replica set; a standalone `mongod` cannot accept the batch path.
+A multi-candle batch runs in one transaction when the deployment can commit one. The test forces
+the second candle of a batch to fail and asserts the first is rolled back. Transactions require a
+replica set (or mongos), so `MongoCandleRepository::new` probes the topology once: on a standalone
+`mongod` the same batch is written bar by bar with no rollback, the worker prints that on stderr,
+and the test prints `rollback assertion SKIPPED` instead of pretending the guarantee holds. Either
+way a failed batch is reported as a failed cycle, never as a successful one.
 
 ### Market Worker failure handling
 
@@ -358,10 +361,18 @@ With `TM_TRADING_NEWS_SOURCE_OF_TRUTH` unset or `0`, the worker exits with code 
 
 The AI Worker is opt-in and runs under the Agent. It requires MongoDB, an enabled
 `research_explanation` route, its enabled provider and model, and the provider credential
-named by the profile. The credential namespace is forwarded to this worker only. AI job
-completion requires MongoDB to run as a replica set (including a single-node replica set)
-or a sharded cluster reached through `mongos`; a standalone `mongod` cannot execute the
-briefing/job transaction.
+named by the profile. The credential namespace is forwarded to this worker only.
+
+AI job completion publishes a briefing and moves the job to `SUCCEEDED`. `MongoAiJobRepository::new`
+asks the deployment once whether it can commit that as one transaction, and the worker prints the
+answer on stderr when the answer is no:
+
+- A replica set (a single-node replica set is enough) or a sharded cluster reached through `mongos`
+  commits both writes together, and a briefing conflict rolls the job back to `CLAIMED`.
+- A standalone `mongod` cannot. It is accepted only when `TM_STORAGE_ALLOW_INSECURE_DEV` is set, and
+  then the briefing is published first and the job is compare-and-swapped afterwards, so a completion
+  that never became visible is reported as `OUTCOME_UNKNOWN` rather than as a success. A standalone
+  deployment without that flag fails the readiness probe instead.
 
 ```powershell
 cargo build -p tm-trading-agent -p tm-trading-ai-worker
@@ -380,10 +391,10 @@ briefing, job, logs, or Desktop state.
 Expected result:
 
 - `GET /api/v1/services` lists `ai-worker` alongside the other enabled workers;
-- `ai-worker` becomes `READY` only after transaction-capable MongoDB, an aborted publication-shaped briefing-sink write probe, and one bounded, billable, schema-valid route execution;
+- `ai-worker` becomes `READY` only after a usable MongoDB (a replica set, or a standalone deployment permitted by `TM_STORAGE_ALLOW_INSECURE_DEV`), a briefing-sink write probe that leaves nothing behind, and one bounded, billable, schema-valid route execution;
 - MongoDB connection and repository/index initialization, the 15-second readiness transaction/sink stage, and the route chain of up to 75 seconds share one 110-second worker startup deadline below the Agent's 120-second deadline; the route stage receives only the time remaining in that deadline, and later revalidations have a 90-second budget;
 - a request from the Desktop or `POST /api/v1/ai/jobs` moves from `QUEUED` to `CLAIMED` and then to a terminal status;
-- a successful job atomically publishes its briefing and changes to `SUCCEEDED`, so the returned briefing ID is readable;
+- a successful job publishes its briefing and changes to `SUCCEEDED`, so the returned briefing ID is readable; on a deployment that supports transactions the two are one commit;
 - a failed request records a sanitized error code and never publishes a partial briefing;
 - provider, route, model-output, and final-schema failures revoke capability, while evidence-only failures do not;
 - an already observed capability or storage failure still revokes readiness if the lease expires before the failure can be persisted;

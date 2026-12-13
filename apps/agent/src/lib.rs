@@ -360,31 +360,50 @@ impl Agent {
         &mut self,
         service_definition_id: &str,
     ) -> Result<bool, AgentError> {
-        if let Some(state) = self.stopped_states.get(service_definition_id) {
-            if state.desired_state == DesiredState::Stopped {
-                return Ok(false);
-            }
-            if state.retry_blocked {
-                return Ok(false);
-            }
-            if state.restart_count
-                > self
-                    .registry
-                    .get(service_definition_id)
-                    .map(|definition| definition.max_restart_attempts)
-                    .unwrap_or(0)
-            {
-                return Ok(false);
-            }
-            if state
-                .next_restart_at
-                .is_some_and(|restart_at| restart_at > Utc::now())
-            {
-                return Ok(false);
-            }
+        if let Some(reason) = self.launch_decline_reason(service_definition_id) {
+            warn!(
+                service_definition_id,
+                reason = %reason,
+                "worker launch declined; persisted operator state left unchanged"
+            );
+            return Ok(false);
         }
         self.start_service(service_definition_id).await?;
         Ok(true)
+    }
+
+    /// Explains why persisted state keeps a worker from starting at launch. A declined
+    /// worker stays declined: `--start all` is not permission to erase operator intent.
+    fn launch_decline_reason(&self, service_definition_id: &str) -> Option<String> {
+        let state = self.stopped_states.get(service_definition_id)?;
+        if state.desired_state == DesiredState::Stopped {
+            return Some("desired state is STOPPED".to_owned());
+        }
+        if state.retry_blocked {
+            return Some(
+                "quarantined after a deterministic failure; an explicit operator retry action is required"
+                    .to_owned(),
+            );
+        }
+        let max_restart_attempts = self
+            .registry
+            .get(service_definition_id)
+            .map(|definition| definition.max_restart_attempts)
+            .unwrap_or(0);
+        if state.restart_count > max_restart_attempts {
+            return Some(format!(
+                "restart budget is exhausted ({} of {max_restart_attempts}); an explicit operator retry action is required",
+                state.restart_count
+            ));
+        }
+        if state.next_restart_at.is_some_and(|restart_at| restart_at > Utc::now()) {
+            let restart_at = state.next_restart_at.unwrap();
+            return Some(format!(
+                "automatic restart is scheduled for {}",
+                restart_at.to_rfc3339()
+            ));
+        }
+        None
     }
 
     pub async fn start_service(&mut self, service_definition_id: &str) -> Result<(), AgentError> {
@@ -523,6 +542,9 @@ impl Agent {
         self.start_service(service_definition_id).await
     }
 
+    /// Clears a deterministic failure quarantine and refills the restart budget.
+    /// Only an operator path reaches this, so the Agent never grants itself another
+    /// round of automatic restarts for a worker it already rejected.
     pub fn clear_retry_block(&mut self, service_definition_id: &str) -> Result<(), AgentError> {
         let Some(state) = self.stopped_states.get_mut(service_definition_id) else {
             return Err(AgentError::NotRunning(service_definition_id.to_owned()));
@@ -533,9 +555,15 @@ impl Agent {
             ));
         }
         state.retry_blocked = false;
+        state.restart_count = 0;
         state.next_restart_at = Some(Utc::now());
         self.dirty = true;
         self.persist_state()
+    }
+
+    pub async fn retry_service(&mut self, service_definition_id: &str) -> Result<(), AgentError> {
+        self.clear_retry_block(service_definition_id)?;
+        self.start_service(service_definition_id).await
     }
 
     pub async fn poll_once(&mut self) -> Result<(), AgentError> {
@@ -731,6 +759,12 @@ impl Agent {
                 self.restart_service(service_id, "management API command")
                     .await?;
                 Ok(format!("service '{service_id}' restarted and ready"))
+            }
+            OperationActionDto::ClearRetryBlock => {
+                self.retry_service(service_id).await?;
+                Ok(format!(
+                    "service '{service_id}' retry block cleared and started with a fresh restart budget"
+                ))
             }
         }
     }
@@ -1628,6 +1662,72 @@ mod tests {
         assert!(!agent.workers.contains_key(definition.id));
         let state = agent.service_state(definition.id).unwrap();
         assert_eq!(state.desired_state, DesiredState::Stopped);
+    }
+
+    #[test]
+    fn an_operator_retry_clears_a_quarantine_and_refills_the_restart_budget() {
+        let state_dir = unique_state_dir();
+        let definition = sample_worker_definition();
+        let mut agent = Agent::new(
+            "local-agent",
+            std::env::temp_dir(),
+            &state_dir,
+            WorkerRegistry::new(vec![definition.clone()]),
+        )
+        .unwrap();
+        let mut state = ServiceState::new(definition.id, "sample-worker@local-agent:1");
+        state.request_start();
+        state.quarantine(Some(78));
+        state.restart_count = definition.max_restart_attempts + 1;
+        agent.stopped_states.insert(definition.id.to_owned(), state);
+
+        agent.clear_retry_block(definition.id).unwrap();
+
+        let state = agent.service_state(definition.id).unwrap();
+        assert!(!state.retry_blocked);
+        assert_eq!(state.restart_count, 0);
+        assert_eq!(state.desired_state, DesiredState::Running);
+        assert!(
+            state.next_restart_at.is_some(),
+            "a cleared budget schedules the next attempt immediately"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_service_with_an_exhausted_budget_stays_declined_at_launch() {
+        let state_dir = unique_state_dir();
+        let definition = sample_worker_definition();
+        {
+            let mut agent = Agent::new(
+                "local-agent",
+                std::env::temp_dir(),
+                &state_dir,
+                WorkerRegistry::new(vec![definition.clone()]),
+            )
+            .unwrap();
+            let mut state = ServiceState::new(definition.id, "sample-worker@local-agent:1");
+            state.request_start();
+            state.process_alive = Some(false);
+            state.apply_exit(&definition, 1, Utc::now(), definition.max_restart_attempts);
+            agent.stopped_states.insert(definition.id.to_owned(), state);
+            agent.persist_state().unwrap();
+        }
+
+        let mut agent = Agent::new(
+            "local-agent",
+            std::env::temp_dir(),
+            &state_dir,
+            WorkerRegistry::new(vec![definition.clone()]),
+        )
+        .unwrap();
+
+        let started = agent.start_service_for_launch(definition.id).await.unwrap();
+
+        assert!(
+            !started,
+            "an exhausted restart budget is not cleared by a new launch"
+        );
+        assert!(!agent.workers.contains_key(definition.id));
     }
 
     #[tokio::test]

@@ -278,6 +278,7 @@ fn operation_action(value: OperationActionDto) -> Result<OperationAction, ApiErr
         OperationActionDto::Start => Ok(OperationAction::Start),
         OperationActionDto::Stop => Ok(OperationAction::Stop),
         OperationActionDto::Restart => Ok(OperationAction::Restart),
+        OperationActionDto::ClearRetryBlock => Ok(OperationAction::ClearRetryBlock),
     }
 }
 

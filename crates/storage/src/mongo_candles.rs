@@ -16,6 +16,7 @@ use crate::{CandleRepository, CandleUpsertOutcome, RepositoryError};
 #[derive(Clone)]
 pub struct MongoCandleRepository {
     collection: Collection<Document>,
+    transactional: bool,
 }
 
 impl MongoCandleRepository {
@@ -37,7 +38,24 @@ impl MongoCandleRepository {
                 index("source_openTime", doc! { "source": 1, "openTime": -1 }),
             ])
             .await?;
-        Ok(Self { collection })
+        let transactional = crate::mongo::transaction_support(database).await?;
+        if !transactional {
+            tracing::warn!(
+                "Mongo deployment cannot commit multi-document transactions; \
+                 multi-symbol candle batches are written without a transaction"
+            );
+        }
+        Ok(Self {
+            collection,
+            transactional,
+        })
+    }
+
+    /// Reports whether this store can commit a candle batch as one transaction. Callers
+    /// surface the answer themselves: a worker without a tracing subscriber reaches the Host
+    /// Agent service log only through its own stderr.
+    pub fn batch_is_transactional(&self) -> bool {
+        self.transactional
     }
 
     async fn upsert_all(
@@ -95,12 +113,14 @@ impl CandleRepository for MongoCandleRepository {
         if candles.is_empty() {
             return Ok(CandleUpsertOutcome::default());
         }
-        if candles.len() == 1 {
+        // A multi-symbol cycle must be all-or-nothing. Transactions require MongoDB to run
+        // as a replica set, which is the production topology for durable candle batches. A
+        // deployment that cannot commit one is recorded at construction, and its batch goes
+        // through the same per-candle upsert path a single bar already uses: an error in any
+        // bar still fails the cycle, so no partial cycle is ever reported as successful.
+        if !self.transactional {
             return self.upsert_all(candles, None).await;
         }
-
-        // A multi-symbol cycle must be all-or-nothing. Transactions require MongoDB to run
-        // as a replica set, which is the production topology for durable candle batches.
         let mut session = self.collection.client().start_session().await?;
         session
             .start_transaction()

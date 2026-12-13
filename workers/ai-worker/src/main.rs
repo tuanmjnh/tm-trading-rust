@@ -108,6 +108,14 @@ async fn run() -> Result<(), RunError> {
         })
         .await?;
 
+    if !jobs.completion_is_transactional() {
+        eprintln!(
+            "[ai-worker] MongoDB deployment does not support multi-document transactions: \
+             a briefing is published before the job that references it, and a completion that \
+             never became visible is reported as an unknown outcome"
+        );
+    }
+
     let resolver = Arc::new(EnvironmentAiProviderResolver);
     let executor = AiRouteExecutor::new(
         Arc::clone(&routes) as Arc<dyn tm_trading_storage::AiTaskRouteRepository>,

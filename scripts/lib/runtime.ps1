@@ -167,7 +167,11 @@ function Stop-TmOwnedProcess {
     if (-not (Get-Process -Id $targetId -ErrorAction SilentlyContinue)) { return }
 
     Write-Host "[INFO] Stopping $Label (PID $targetId)"
-    & taskkill /PID $targetId /T 2>$null | Out-Null
+    # taskkill writes to stderr when it cannot stop a child, which Windows PowerShell 5.1
+    # turns into a terminating NativeCommandError under $ErrorActionPreference = "Stop".
+    # Run it through cmd with the redirect inside cmd so stderr never reaches PowerShell,
+    # letting the graceful wait and the force fallback below actually execute.
+    & cmd.exe /c "taskkill /PID $targetId /T >nul 2>&1"
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
         if (-not (Get-Process -Id $targetId -ErrorAction SilentlyContinue)) { return }
         Start-Sleep -Milliseconds 500
@@ -262,9 +266,15 @@ function Get-TmServiceSnapshots {
         $response = Get-TmHttpRequest -Url "$ApiUrl/api/v1/services" -Headers $headers
         $lastStatus = $response.StatusCode
         if ($lastStatus -eq 200) {
-            $parsed = @($response.Body | ConvertFrom-Json)
-            if ($parsed.Count -gt 0) {
-                return [pscustomobject]@{ Snapshots = $parsed; Reason = "reported"; StatusCode = 200 }
+            # ConvertFrom-Json on a JSON array '[]' yields $null, and @($null) has Count = 1
+            # in Windows PowerShell 5.1. Inspect the raw body and filter nulls so an empty
+            # Agent report keeps polling instead of being mistaken for a real snapshot.
+            $raw = [string]$response.Body
+            if ($raw -and $raw.Trim() -ne "" -and $raw.Trim() -ne "[]") {
+                $parsed = @($raw | ConvertFrom-Json) | Where-Object { $_ -ne $null }
+                if ($parsed.Count -gt 0) {
+                    return [pscustomobject]@{ Snapshots = $parsed; Reason = "reported"; StatusCode = 200 }
+                }
             }
         }
         Start-Sleep -Milliseconds 500

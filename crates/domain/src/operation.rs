@@ -41,6 +41,9 @@ pub enum OperationAction {
     Start,
     Stop,
     Restart,
+    /// Operator-authorized reset of a deterministic failure quarantine and its
+    /// exhausted restart budget. The Agent never schedules this action itself.
+    ClearRetryBlock,
 }
 
 impl OperationAction {
@@ -50,6 +53,7 @@ impl OperationAction {
             Self::Start => "START",
             Self::Stop => "STOP",
             Self::Restart => "RESTART",
+            Self::ClearRetryBlock => "CLEAR_RETRY_BLOCK",
         }
     }
 
@@ -60,6 +64,7 @@ impl OperationAction {
             "START" => Some(Self::Start),
             "STOP" => Some(Self::Stop),
             "RESTART" => Some(Self::Restart),
+            "CLEAR_RETRY_BLOCK" => Some(Self::ClearRetryBlock),
             _ => None,
         }
     }
@@ -818,5 +823,18 @@ mod tests {
                 to: OperationStatus::Failed
             })
         ));
+    }
+
+    #[test]
+    fn every_action_round_trips_through_its_durable_token() {
+        for action in [
+            OperationAction::Start,
+            OperationAction::Stop,
+            OperationAction::Restart,
+            OperationAction::ClearRetryBlock,
+        ] {
+            assert_eq!(OperationAction::parse(action.as_str()), Some(action));
+        }
+        assert_eq!(OperationAction::parse("CLEAR_BLOCK"), None);
     }
 }

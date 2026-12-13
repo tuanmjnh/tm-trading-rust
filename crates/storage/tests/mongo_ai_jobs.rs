@@ -160,11 +160,33 @@ async fn a_briefing_conflict_rolls_back_the_job_completion() {
         )
         .await;
     let stored = jobs.get(&claimed.id()).await.unwrap().unwrap();
+    let conflict_document = connection
+        .database()
+        .collection::<Document>("ai_briefings")
+        .find_one(doc! { "_id": briefing.id() })
+        .await
+        .unwrap();
     connection.database().drop().await.unwrap();
 
     assert!(matches!(result, Err(RepositoryError::AiBriefingConflict)));
     assert_eq!(stored.status(), AiJobStatus::Claimed);
     assert!(stored.briefing_id().is_none());
+    // The half that differs by deployment: with a replica set the job write is rolled back, on a
+    // standalone `mongod` the briefing is published first so the conflict stops the job write
+    // before it starts. Either way the job never reaches `Succeeded` and the briefing that was
+    // already there is left as it was, so the assertion is written for both paths.
+    if !jobs.completion_is_transactional() {
+        eprintln!(
+            "completion is not transactional on this deployment: the job stayed Claimed because \
+             the briefing write failed first, not because a transaction rolled back"
+        );
+    }
+    assert_eq!(
+        conflict_document
+            .as_ref()
+            .and_then(|doc| doc.get_bool("conflicting").ok()),
+        Some(true)
+    );
 }
 
 #[tokio::test]

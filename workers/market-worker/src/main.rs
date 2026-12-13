@@ -65,6 +65,12 @@ async fn run() -> Result<(), RunError> {
         .await
         .map_err(classify_repository_error)?;
     let candles = MongoCandleRepository::new(connection.database()).await?;
+    if !candles.batch_is_transactional() {
+        eprintln!(
+            "[market-worker] MongoDB deployment does not support multi-document transactions: \
+             multi-symbol candle batches are written bar by bar without a rollback"
+        );
+    }
     let providers = MongoProviderInstanceRepository::new(connection.database()).await?;
     let mut instances = providers.list().await?;
     if instances.is_empty()

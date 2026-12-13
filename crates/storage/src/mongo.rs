@@ -52,9 +52,14 @@ impl MongoConnection {
 
     /// Reports whether the deployment can commit multi-document transactions.
     pub async fn transactions_supported(&self) -> Result<bool, RepositoryError> {
-        let hello = self.database.run_command(doc! { "hello": 1 }).await?;
-        Ok(supports_transactions(&hello))
+        transaction_support(&self.database).await
     }
+}
+
+/// Reads the deployment topology once so every store makes the same transaction decision.
+pub(crate) async fn transaction_support(database: &Database) -> Result<bool, RepositoryError> {
+    let hello = database.run_command(doc! { "hello": 1 }).await?;
+    Ok(supports_transactions(&hello))
 }
 
 fn supports_transactions(hello: &Document) -> bool {

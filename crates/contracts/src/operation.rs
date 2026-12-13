@@ -10,6 +10,7 @@ pub enum OperationActionDto {
     Start,
     Stop,
     Restart,
+    ClearRetryBlock,
 }
 
 impl From<OperationAction> for OperationActionDto {
@@ -18,6 +19,7 @@ impl From<OperationAction> for OperationActionDto {
             OperationAction::Start => Self::Start,
             OperationAction::Stop => Self::Stop,
             OperationAction::Restart => Self::Restart,
+            OperationAction::ClearRetryBlock => Self::ClearRetryBlock,
         }
     }
 }
@@ -185,5 +187,20 @@ mod tests {
         );
         assert!(response.redacted_error.is_none());
         assert!(response.error_code.is_none());
+    }
+
+    #[test]
+    fn an_operator_retry_action_uses_the_public_wire_token() {
+        let action = OperationActionDto::from(OperationAction::ClearRetryBlock);
+
+        assert_eq!(
+            serde_json::to_string(&action).unwrap(),
+            "\"clear_retry_block\""
+        );
+        assert_eq!(
+            serde_json::from_str::<OperationActionDto>("\"clear_retry_block\"").unwrap(),
+            action
+        );
+        assert!(serde_json::from_str::<OperationActionDto>("\"clear_block\"").is_err());
     }
 }

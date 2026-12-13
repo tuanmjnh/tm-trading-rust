@@ -16,6 +16,7 @@ pub enum ApiError {
     NotFound(String),
     Conflict(String),
     UnprocessableEntity(String),
+    ServiceUnavailable(String),
     Internal(String),
 }
 
@@ -36,6 +37,11 @@ impl ApiError {
             Self::UnprocessableEntity(message) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ApiErrorCode::UnprocessableEntity,
+                message,
+            ),
+            Self::ServiceUnavailable(message) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ApiErrorCode::ServiceUnavailable,
                 message,
             ),
             Self::Internal(message) => (
@@ -172,6 +178,10 @@ impl From<RepositoryError> for ApiError {
             RepositoryError::Mongo(_) => {
                 Self::Internal("operation store is unavailable".to_owned())
             }
+            RepositoryError::TransactionUnsupported => Self::ServiceUnavailable(
+                "operation store deployment does not support multi-document transactions"
+                    .to_owned(),
+            ),
             RepositoryError::TlsRequired
             | RepositoryError::InsecureTls
             | RepositoryError::InvalidDatabaseName => {

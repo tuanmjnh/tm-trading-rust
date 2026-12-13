@@ -448,7 +448,9 @@ impl NewsWorker {
             self.evidence.last_output_count = result.output_count;
             self.evidence.last_event_at = Some(at);
             self.evidence.capability_verified = Some(true);
-        } else {
+        } else if result.dependencies_reachable == Some(false)
+            || result.sink_writable == Some(false)
+        {
             self.evidence.capability_verified = Some(false);
         }
     }

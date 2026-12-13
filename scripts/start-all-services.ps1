@@ -214,16 +214,54 @@ $agentArgs = @("--api-url", $effectiveApiUrl, "--start", "all")
 $agentProcess = Start-TmOwnedProcess -FilePath $agentExe -ArgumentList $agentArgs -WorkingDirectory $rootDir -LogDirectory $logDir -LogName "agent" -Detach $true
 Write-Host "[INFO] Host Agent started with PID $($agentProcess.Id)"
 
-# 7. Wait for Agent heartbeat & service snapshots
-Write-Host "`n[4/5] Waiting for Host Agent heartbeat and service readiness..." -ForegroundColor Yellow
+# 7. Wait for the Agent to report service snapshots, then gate on readiness rather than on
+#    snapshot presence: a registered worker that is Running but never reports READY is not a
+#    healthy startup, and an empty report is not a success either. Only services this run
+#    asked the Agent to start count against the gate - a service the user stopped earlier
+#    stays STOPPED on purpose and must not fail every launch.
+Write-Host "`n[4/5] Waiting for Host Agent heartbeat and service snapshots..." -ForegroundColor Yellow
 $token = $env:TM_TRADING_LOCAL_API_TOKEN
-$snapshotResult = Get-TmServiceSnapshots -ApiUrl $effectiveApiUrl -Token $token -ProcessId $agentProcess.Id -Attempts 40
+$readinessDeadline = (Get-Date).AddSeconds(120)
+$snapshots = @()
+$expected = @()
+$ready = @()
+$blocked = @()
+$reportReason = "no-snapshots"
+$reportStatus = 0
+$agentGone = $false
+$startupOk = $false
 
-if ($snapshotResult.Snapshots.Count -gt 0) {
+while ($true) {
+    $report = Get-TmServiceSnapshots -ApiUrl $effectiveApiUrl -Token $token -ProcessId $agentProcess.Id -Attempts 1
+    $reportReason = $report.Reason
+    $reportStatus = $report.StatusCode
+    if ($reportReason -eq "agent-exited") {
+        $agentGone = $true
+        break
+    }
+    $snapshots = @($report.Snapshots)
+    $expected = @($snapshots | Where-Object {
+        $_.registration_status -eq "REGISTERED" -and $_.desired_state -eq "RUNNING"
+    })
+    $ready = @($expected | Where-Object { $_.readiness -eq "READY" -or $_.readiness -eq "DEGRADED" })
+    $blocked = @($snapshots | Where-Object { $_.retry_blocked })
+    $startupOk = $expected.Count -gt 0 -and $ready.Count -eq $expected.Count
+    if ($startupOk) { break }
+    if ((Get-Date) -gt $readinessDeadline) { break }
+    Start-Sleep -Milliseconds 1000
+}
+
+if ($snapshots.Count -gt 0) {
     Write-Host "[INFO] Service status snapshots:"
-    Show-TmServiceSnapshots -Snapshots $snapshotResult.Snapshots `
-        -RecoverCommand "scripts/stop-all-services.ps1 and scripts/start-all-services.ps1"
-} elseif ($snapshotResult.Reason -eq "agent-exited") {
+    Show-TmServiceSnapshots -Snapshots $snapshots `
+        -RecoverCommand ".\scripts\dev.ps1 -RecoverWorker <service-instance-id>"
+}
+
+if ($blocked.Count -gt 0) {
+    Write-Host ("[WARN] Retry-blocked workers: {0}" -f (($blocked | ForEach-Object { $_.service_instance_id }) -join ", ")) -ForegroundColor Yellow
+}
+
+if ($agentGone) {
     Write-Host "[ERROR] Host Agent exited before it reported service state." -ForegroundColor Red
     $agentLogs = Get-TmLogPaths -Directory $logDir -Name "agent"
     Write-Host "[ERROR] Inspect Agent log at: $($agentLogs.Stderr)" -ForegroundColor Yellow
@@ -234,10 +272,18 @@ if ($snapshotResult.Snapshots.Count -gt 0) {
         Stop-TmOwnedProcess -Process $apiProcess -Label "Management API"
     }
     exit $ExitError
-} else {
-    Write-Host "[WARN] No service snapshots received ($($snapshotResult.Reason), HTTP $($snapshotResult.StatusCode))." -ForegroundColor Yellow
+}
+
+if (-not $startupOk) {
+    if ($snapshots.Count -eq 0) {
+        Write-Host ("[ERROR] The Agent reported no services (last result: {0}, HTTP {1})." -f $reportReason, $reportStatus) -ForegroundColor Red
+    } else {
+        Write-Host ("[ERROR] Only {0} of {1} services this launch asked for are READY/DEGRADED." -f $ready.Count, $expected.Count) -ForegroundColor Red
+    }
+    $agentLogs = Get-TmLogPaths -Directory $logDir -Name "agent"
+    Write-Host "[INFO] Agent log: $($agentLogs.Stderr)" -ForegroundColor Gray
     if (-not $AllowDegradedStart) {
-        Write-Host "[ERROR] Degraded startup is not permitted. Use -AllowDegradedStart to proceed anyway." -ForegroundColor Red
+        Write-Host "[ERROR] Degraded startup is not permitted. Pass -AllowDegradedStart to start anyway." -ForegroundColor Red
         Stop-TmOwnedProcess -Process $agentProcess -Label "Host Agent"
         if ($apiProcess) {
             Stop-TmOwnedProcess -Process $apiProcess -Label "Management API"
@@ -245,9 +291,11 @@ if ($snapshotResult.Snapshots.Count -gt 0) {
         exit $ExitError
     }
     Write-Host "[WARN] Continuing in degraded mode because -AllowDegradedStart was specified." -ForegroundColor Yellow
+} else {
+    Write-Host "[PASS] All $($expected.Count) requested services reported READY/DEGRADED." -ForegroundColor Green
 }
 
-# 8. Launch Desktop Control Center
+# 8. Launch Desktop Control Center - only after the startup result is known.
 $desktopPid = 0
 if (-not $NoDesktop) {
     Write-Host "`n[5/5] Launching TM Trading Desktop Control Center..." -ForegroundColor Yellow

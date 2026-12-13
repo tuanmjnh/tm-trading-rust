@@ -20,6 +20,7 @@ use crate::{AiJobQuery, AiJobRepository, CreateAiJobOutcome, RepositoryError};
 pub struct MongoAiJobRepository {
     collection: Collection<Document>,
     briefings: Collection<Document>,
+    transactional: bool,
 }
 
 impl MongoAiJobRepository {
@@ -48,39 +49,70 @@ impl MongoAiJobRepository {
             ])
             .await?;
         crate::mongo_ai_briefings::ensure_indexes(database).await?;
+        let transactional = crate::mongo::transaction_support(database).await?;
+        if !transactional {
+            tracing::warn!(
+                "Mongo deployment cannot commit multi-document transactions; \
+                 a briefing is published before the job that references it and an unfinished \
+                 completion is reported as an unknown outcome"
+            );
+        }
         Ok(Self {
             collection,
             briefings: database.collection::<Document>("ai_briefings"),
+            transactional,
         })
+    }
+
+    /// Reports whether this store can commit a job completion and its briefing as one
+    /// transaction. Callers surface the answer themselves: a worker without a tracing
+    /// subscriber reaches the Host Agent service log only through its own stderr.
+    #[must_use]
+    pub fn completion_is_transactional(&self) -> bool {
+        self.transactional
     }
 
     /// Verifies that the briefing sink accepts the same upsert used for publication.
     ///
-    /// The probe runs inside a transaction and is deliberately aborted, so it leaves no
-    /// briefing document behind while still checking write authorization and validation.
+    /// A transactional deployment runs the probe inside a transaction that is deliberately
+    /// aborted. A deployment without transaction support gets no rollback, so the probe
+    /// deletes its own document instead: either way no probe briefing survives.
     pub async fn probe_briefing_sink(&self) -> Result<(), RepositoryError> {
-        let briefing = AiBriefing::new(NewAiBriefing {
-            owner_scope: format!("__ai_worker_probe_{}", uuid::Uuid::new_v4()),
-            task: AiTaskKind::ResearchExplanation,
-            provider_id: "readiness-probe".to_owned(),
-            model_registry_id: "readiness-probe".to_owned(),
-            model_id: "readiness-probe".to_owned(),
-            prompt_version: "readiness-probe.v1".to_owned(),
-            facts: vec!["MongoDB briefing sink write probe".to_owned()],
-            interpretations: Vec::new(),
-            uncertainties: Vec::new(),
-            input_snapshot_ids: vec!["rsnap1_0123456789abcdef".to_owned()],
-            references: vec![AiBriefingReference::new(
-                AiBriefingReferenceKind::ResearchEvent,
-                "rev1_0123456789abcdef",
-            )?],
-            missing_inputs: Vec::new(),
-            stale_inputs: Vec::new(),
-            generated_at: Utc::now(),
-        })?;
+        let briefing = probe_briefing()?;
         let expected = crate::mongo_ai_briefings::fields(&briefing)?;
         let mut update = Document::new();
-        update.insert("$setOnInsert", expected);
+        update.insert("$setOnInsert", expected.clone());
+
+        if !self.transactional {
+            self.briefings
+                .update_one(doc! { "_id": briefing.id() }, update)
+                .upsert(true)
+                .await?;
+            let stored = self
+                .briefings
+                .find_one(doc! { "_id": briefing.id() })
+                .await?;
+            let removed = self
+                .briefings
+                .delete_one(doc! { "_id": briefing.id() })
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "the briefing sink probe could not remove its own document: {}",
+                        crate::bson_support::failure_cause(error)
+                    );
+                })?;
+            if removed.deleted_count != 1 {
+                tracing::warn!("the briefing sink probe wrote a document it could not remove");
+            }
+            let stored = stored.ok_or(RepositoryError::CorruptRecord("briefing"))?;
+            return if stored == expected {
+                Ok(())
+            } else {
+                Err(RepositoryError::AiBriefingConflict)
+            };
+        }
+
         let mut session = self.briefings.client().start_session().await?;
         session
             .start_transaction()
@@ -196,6 +228,87 @@ impl MongoAiJobRepository {
             return Ok(TransactionOutcome::OutcomeUnknown(unknown));
         }
         Ok(TransactionOutcome::ConcurrentModification)
+    }
+
+    /// Publishes the briefing first, then compare-and-swaps the job to `Succeeded`.
+    ///
+    /// Without a transaction the two writes cannot roll back together, so the order matters: a
+    /// completion that never became visible leaves a readable briefing that no job points at,
+    /// which is an unknown outcome, and a job that never reached `Succeeded` is never reported
+    /// as one. Repeating the call reconciles either half through the terminal read below.
+    async fn complete_with_briefing_without_transaction(
+        &self,
+        job_id: &AiJobId,
+        worker_id: &str,
+        fencing_token: u64,
+        briefing: &AiBriefing,
+    ) -> Result<AiJob, RepositoryError> {
+        let document = self
+            .collection
+            .find_one(doc! { "_id": job_id.to_string() })
+            .await?
+            .ok_or(RepositoryError::AiJobNotFound)?;
+        let claimed = from_document(document)?;
+        if claimed.owner_scope() != briefing.owner_scope() || claimed.task() != briefing.task() {
+            return Err(RepositoryError::AiBriefingMismatch);
+        }
+        match claimed.status() {
+            AiJobStatus::OutcomeUnknown => return Ok(claimed),
+            AiJobStatus::Succeeded => {
+                return if claimed.briefing_id() == Some(briefing.id()) {
+                    Ok(claimed)
+                } else {
+                    Err(RepositoryError::AiBriefingConflict)
+                };
+            }
+            AiJobStatus::Claimed => {}
+            _ => return Err(RepositoryError::AiJob(AiJobError::InvalidTransition)),
+        }
+        if let Err(error) = claimed.validate_lease_holder(worker_id, fencing_token) {
+            return Err(error.into());
+        }
+
+        let expected = crate::mongo_ai_briefings::fields(briefing)?;
+        let mut update = Document::new();
+        update.insert("$setOnInsert", expected.clone());
+        self.briefings
+            .update_one(doc! { "_id": briefing.id() }, update)
+            .upsert(true)
+            .await?;
+        let stored = self
+            .briefings
+            .find_one(doc! { "_id": briefing.id() })
+            .await?
+            .ok_or(RepositoryError::CorruptRecord("briefing"))?;
+        if stored != expected {
+            return Err(RepositoryError::AiBriefingConflict);
+        }
+
+        let filter = active_lease_filter(job_id, fencing_token, worker_id)?;
+        if let Some(completed) = self
+            .apply_terminal_update(
+                job_id,
+                filter,
+                TerminalState::Succeeded {
+                    briefing_id: briefing.id().to_owned(),
+                },
+                None,
+            )
+            .await
+            .map_err(mongodb_error_to_repository)?
+        {
+            return Ok(completed);
+        }
+
+        let filter = lapsed_lease_filter(job_id, fencing_token, worker_id)?;
+        if let Some(unknown) = self
+            .apply_terminal_update(job_id, filter, TerminalState::OutcomeUnknown, None)
+            .await
+            .map_err(mongodb_error_to_repository)?
+        {
+            return Ok(unknown);
+        }
+        Err(RepositoryError::ConcurrentModification)
     }
 
     /// Applies one terminal update and returns the state observed in the same transaction.
@@ -388,6 +501,16 @@ impl AiJobRepository for MongoAiJobRepository {
         briefing: &AiBriefing,
         _now: DateTime<Utc>,
     ) -> Result<AiJob, RepositoryError> {
+        if !self.transactional {
+            return self
+                .complete_with_briefing_without_transaction(
+                    job_id,
+                    worker_id,
+                    fencing_token,
+                    briefing,
+                )
+                .await;
+        }
         let mut session = self.collection.client().start_session().await?;
         let transaction = session
             .start_transaction()
@@ -610,6 +733,30 @@ fn mongodb_error_to_repository(error: mongodb::error::Error) -> RepositoryError 
         return abort.clone().into_repository_error();
     }
     error.into()
+}
+
+/// A briefing that is never meant to be read: it carries only fields the sink must accept.
+fn probe_briefing() -> Result<AiBriefing, RepositoryError> {
+    AiBriefing::new(NewAiBriefing {
+        owner_scope: format!("__ai_worker_probe_{}", uuid::Uuid::new_v4()),
+        task: AiTaskKind::ResearchExplanation,
+        provider_id: "readiness-probe".to_owned(),
+        model_registry_id: "readiness-probe".to_owned(),
+        model_id: "readiness-probe".to_owned(),
+        prompt_version: "readiness-probe.v1".to_owned(),
+        facts: vec!["MongoDB briefing sink write probe".to_owned()],
+        interpretations: Vec::new(),
+        uncertainties: Vec::new(),
+        input_snapshot_ids: vec!["rsnap1_0123456789abcdef".to_owned()],
+        references: vec![AiBriefingReference::new(
+            AiBriefingReferenceKind::ResearchEvent,
+            "rev1_0123456789abcdef",
+        )?],
+        missing_inputs: Vec::new(),
+        stale_inputs: Vec::new(),
+        generated_at: Utc::now(),
+    })
+    .map_err(RepositoryError::from)
 }
 
 fn bson_i64(value: u64) -> Result<i64, RepositoryError> {

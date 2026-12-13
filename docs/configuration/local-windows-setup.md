@@ -13,6 +13,7 @@ To build and run TM Trading Rust on Windows 10/11 x64, ensure the following soft
 3. **MongoDB Community Server**:
    - MongoDB 7.0+ or 8.0+ running on `127.0.0.1:27017` (service or standalone).
    - Alternatively, Docker: `docker run -d -p 27017:27017 --name mongo-tm mongo:7.0`.
+   - A standalone server cannot commit multi-document transactions, so the AI Worker accepts it only when `TM_STORAGE_ALLOW_INSECURE_DEV` is set; see `docs/operations/runbooks.md`.
 
 ---
 

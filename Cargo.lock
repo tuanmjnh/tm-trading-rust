@@ -5707,6 +5707,7 @@ dependencies = [
  "tm-trading-contracts",
  "tm-trading-domain",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

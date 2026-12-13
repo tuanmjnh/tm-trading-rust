@@ -446,8 +446,13 @@ pub enum RepositoryError {
     SnapshotAgentMismatch,
     #[error("service snapshot field '{0}' must not be empty")]
     EmptySnapshotField(&'static str),
-    #[error("MongoDB operation failed")]
+    #[error("MongoDB operation failed: {}", crate::bson_support::failure_cause(.0))]
     Mongo(#[from] mongodb::error::Error),
+    #[error(
+        "MongoDB deployment cannot commit multi-document transactions: run mongod as a replica set \
+         (a single-node replica set is enough) or connect through mongos"
+    )]
+    TransactionUnsupported,
     #[error("invalid MongoDB database name")]
     InvalidDatabaseName,
     #[error("MongoDB connections must enable TLS")]
