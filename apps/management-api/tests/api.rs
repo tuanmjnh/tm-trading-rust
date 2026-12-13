@@ -79,6 +79,8 @@ fn snapshot(instance_id: &str) -> serde_json::Value {
         "desired_state": "STOPPED",
         "observed_state": "STOPPED",
         "readiness": "NOT_READY",
+        "registration_status": "REGISTERED",
+        "disabled_reason": null,
         "process_alive": false,
         "restart_count": 0,
         "last_exit_code": null,

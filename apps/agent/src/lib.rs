@@ -20,8 +20,8 @@ use uuid::Uuid;
 use tm_trading_agent_protocol::{SupervisorCommand, WORKER_CONFIGURATION_EXIT_CODE, WorkerMessage};
 use tm_trading_config::{CombinedSource, ConfigSource};
 use tm_trading_contracts::{
-    AgentCommandDto, DesiredStateDto, ObservedStateDto, OperationActionDto, ReadinessDto,
-    ServiceSnapshot,
+    AgentCommandDto, DesiredStateDto, DisabledReasonDto, ObservedStateDto, OperationActionDto,
+    ReadinessDto, RegistrationStatusDto, ServiceSnapshot,
 };
 use tm_trading_domain::{DesiredState, ObservedState, Readiness};
 use tm_trading_supervisor_core::{
@@ -1362,6 +1362,11 @@ fn service_snapshot(agent_id: &str, state: &ServiceState) -> ServiceSnapshot {
             Readiness::NotReady => ReadinessDto::NotReady,
             Readiness::Unknown => ReadinessDto::Unknown,
         },
+        registration_status: RegistrationStatusDto::parse(state.registration_status.as_str())
+            .unwrap_or(RegistrationStatusDto::Unknown),
+        disabled_reason: state.disabled_reason.as_ref().map(|d| {
+            DisabledReasonDto::parse(d.as_str()).unwrap_or(DisabledReasonDto::EnvironmentVariable)
+        }),
         process_alive: state.process_alive,
         restart_count: state.restart_count,
         last_exit_code: state.last_exit_code,
@@ -1428,6 +1433,71 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/tmp/agent-tests")
             .join(format!("tm-trading-agent-{}", Uuid::new_v4()))
+    }
+
+    #[tokio::test]
+    async fn a_persisted_retry_block_survives_an_agent_restart() {
+        let state_dir = unique_state_dir();
+        let definition = sample_worker_definition();
+        {
+            let mut agent = Agent::new(
+                "local-agent",
+                std::env::temp_dir(),
+                &state_dir,
+                WorkerRegistry::sample(),
+            )
+            .unwrap();
+            let mut state = ServiceState::new(definition.id, "sample-worker@local-agent:1");
+            state.desired_state = DesiredState::Running;
+            state.retry_blocked = true;
+            agent.stopped_states.insert(definition.id.to_owned(), state);
+            agent.persist_state().unwrap();
+        }
+        let agent = Agent::new(
+            "local-agent",
+            std::env::temp_dir(),
+            &state_dir,
+            WorkerRegistry::sample(),
+        )
+        .unwrap();
+        let state = agent
+            .service_state(definition.id)
+            .expect("Service state should exist");
+        assert_eq!(state.desired_state, DesiredState::Running);
+        assert!(
+            state.retry_blocked,
+            "RetryBlocked should be preserved as true"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_persisted_manual_stop_survives_an_agent_restart() {
+        let state_dir = unique_state_dir();
+        let definition = sample_worker_definition();
+        {
+            let mut agent = Agent::new(
+                "local-agent",
+                std::env::temp_dir(),
+                &state_dir,
+                WorkerRegistry::sample(),
+            )
+            .unwrap();
+            let mut state = ServiceState::new(definition.id, "sample-worker@local-agent:1");
+            state.desired_state = DesiredState::Stopped;
+            agent.stopped_states.insert(definition.id.to_owned(), state);
+            agent.persist_state().unwrap();
+        }
+        let agent = Agent::new(
+            "local-agent",
+            std::env::temp_dir(),
+            &state_dir,
+            WorkerRegistry::sample(),
+        )
+        .unwrap();
+        let state = agent
+            .service_state(definition.id)
+            .expect("Service state should exist");
+        assert_eq!(state.desired_state, DesiredState::Stopped);
     }
 
     #[cfg(windows)]

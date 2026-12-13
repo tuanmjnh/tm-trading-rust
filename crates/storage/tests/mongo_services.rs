@@ -5,7 +5,9 @@
 //! dropped per test.
 
 use chrono::{DateTime, Utc};
-use tm_trading_contracts::{DesiredStateDto, ObservedStateDto, ReadinessDto, ServiceSnapshot};
+use tm_trading_contracts::{
+    DesiredStateDto, ObservedStateDto, ReadinessDto, RegistrationStatusDto, ServiceSnapshot,
+};
 use tm_trading_storage::{
     MongoConnection, MongoServiceSnapshotRepository, RepositoryError, ServiceSnapshotRepository,
 };
@@ -50,6 +52,8 @@ fn snapshot(agent_id: &str, instance: &str, observed: ObservedStateDto) -> Servi
         desired_state: DesiredStateDto::Running,
         observed_state: observed,
         readiness: ReadinessDto::Ready,
+        registration_status: RegistrationStatusDto::Registered,
+        disabled_reason: None,
         process_alive: Some(true),
         restart_count: 2,
         last_exit_code: Some(0),

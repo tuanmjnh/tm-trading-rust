@@ -3,7 +3,10 @@ use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
 
-use tm_trading_contracts::{DesiredStateDto, ObservedStateDto, ReadinessDto, ServiceSnapshot};
+use tm_trading_contracts::{
+    DesiredStateDto, DisabledReasonDto, ObservedStateDto, ReadinessDto, RegistrationStatusDto,
+    ServiceSnapshot,
+};
 
 use crate::bson_support::{from_timestamp, timestamp};
 use crate::{RepositoryError, ServiceSnapshotRepository};
@@ -159,6 +162,16 @@ fn from_document(document: Document) -> Result<ServiceSnapshot, RepositoryError>
             .ok_or(RepositoryError::CorruptRecord("observedState"))?,
         readiness: ReadinessDto::parse(&text("readiness")?)
             .ok_or(RepositoryError::CorruptRecord("readiness"))?,
+        registration_status: RegistrationStatusDto::parse(&text("registrationStatus")?)
+            .ok_or(RepositoryError::CorruptRecord("registrationStatus"))?,
+        disabled_reason: match document.get("disabledReason") {
+            None | Some(Bson::Null) => None,
+            Some(Bson::String(value)) => Some(
+                DisabledReasonDto::parse(value)
+                    .ok_or(RepositoryError::CorruptRecord("disabledReason"))?,
+            ),
+            Some(_) => return Err(RepositoryError::CorruptRecord("disabledReason")),
+        },
         process_alive: match document.get("processAlive") {
             None | Some(Bson::Null) => None,
             Some(Bson::Boolean(value)) => Some(*value),

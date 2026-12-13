@@ -266,7 +266,10 @@ mod tests {
     #[test]
     fn uses_the_default_when_the_variable_is_absent_or_blank() {
         let default = Duration::from_secs(5);
-        assert_eq!(parse_duration_ms("TM_CLAIM", None, default).unwrap(), default);
+        assert_eq!(
+            parse_duration_ms("TM_CLAIM", None, default).unwrap(),
+            default
+        );
         assert_eq!(
             parse_duration_ms("TM_CLAIM", Some("  ".to_owned()), default).unwrap(),
             default

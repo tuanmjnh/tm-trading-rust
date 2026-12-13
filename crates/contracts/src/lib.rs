@@ -76,8 +76,8 @@ pub use research::{
 pub use service::{
     AgentCommandDto, AgentHeartbeatRequest, AgentHeartbeatResponse, ClaimCommandRequest,
     ClaimCommandResponse, CompleteCommandRequest, CompleteCommandResponse, DesiredStateDto,
-    ObservedStateDto, ProgressCommandRequest, ProgressCommandResponse, ReadinessDto,
-    ServiceSnapshot,
+    DisabledReasonDto, ObservedStateDto, ProgressCommandRequest, ProgressCommandResponse,
+    ReadinessDto, RegistrationStatusDto, ServiceSnapshot,
 };
 pub use system::{
     ApiVersionInfo, HealthResponse, HealthStatus, NotificationDiagnosticsDto,

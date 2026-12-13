@@ -109,6 +109,73 @@ impl ReadinessDto {
     }
 }
 
+/// Registration status of a worker in the local registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RegistrationStatusDto {
+    Registered,
+    Disabled,
+    Unknown,
+}
+
+impl RegistrationStatusDto {
+    /// Wire representation of the registration status.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Registered => "REGISTERED",
+            Self::Disabled => "DISABLED",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    /// Parses the durable wire representation written by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "REGISTERED" => Some(Self::Registered),
+            "DISABLED" => Some(Self::Disabled),
+            "UNKNOWN" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// Reason why a worker is disabled in the local registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DisabledReasonDto {
+    EnvironmentVariable,
+    ManualOverride,
+    DependencyMissing,
+    SecurityPolicy,
+}
+
+impl DisabledReasonDto {
+    /// Wire representation of the disabled reason.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EnvironmentVariable => "ENVIRONMENT_VARIABLE",
+            Self::ManualOverride => "MANUAL_OVERRIDE",
+            Self::DependencyMissing => "DEPENDENCY_MISSING",
+            Self::SecurityPolicy => "SECURITY_POLICY",
+        }
+    }
+
+    /// Parses the durable wire representation written by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "ENVIRONMENT_VARIABLE" => Some(Self::EnvironmentVariable),
+            "MANUAL_OVERRIDE" => Some(Self::ManualOverride),
+            "DEPENDENCY_MISSING" => Some(Self::DependencyMissing),
+            "SECURITY_POLICY" => Some(Self::SecurityPolicy),
+            _ => None,
+        }
+    }
+}
+
 /// Read model of one service instance as reported by its owning Agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ServiceSnapshot {
@@ -118,6 +185,8 @@ pub struct ServiceSnapshot {
     pub desired_state: DesiredStateDto,
     pub observed_state: ObservedStateDto,
     pub readiness: ReadinessDto,
+    pub registration_status: RegistrationStatusDto,
+    pub disabled_reason: Option<DisabledReasonDto>,
     pub process_alive: Option<bool>,
     pub restart_count: u32,
     pub last_exit_code: Option<i32>,

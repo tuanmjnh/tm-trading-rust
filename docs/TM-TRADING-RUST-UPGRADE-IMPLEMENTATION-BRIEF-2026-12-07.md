@@ -1077,7 +1077,7 @@ Do not change all layers at once. Use this order:
 |---|---|---|
 | 1. `docs(audit): record current runtime and config baseline` | Record checked SHA, scripts/config inventory, worker inventory, existing failures | Baseline report added; no code changed yet |
 | 2. `fix(config): unify env names and runtime config loading` | Canonical `.env.example`, robust loader, consistent variable names, `dev.ps1` | Config unit/script tests pass; no user config overwritten |
-| 3. `fix(agent): preserve state and expose service inventory` | Remove automatic state deletion; add registry inventory and blocked reason status | Agent lifecycle tests pass; persisted STOPPED/retry state preserved |
+| 3. `fix(agent): preserve state and expose service inventory` | Remove automatic state deletion; add registry inventory and blocked reason status | Agent lifecycle tests pass; persisted STOPPED/retry state preserved — **Status: COMPLETED (2026-12-13)** |
 | 4. `fix(launcher): start and stop Windows stack reliably` | Canonical package entry, API HTTP readiness, Agent heartbeat wait, Desktop launch, graceful stop/status | Windows smoke test passes |
 | 5. `fix(dashboard): remove synthetic summary metrics` | Real aggregate/count/timestamps, owner scope, error/partial status | Summary API tests prove metric correctness |
 | 6. `feat(doctor): add local runtime preflight diagnostics` | `doctor.ps1`, service inventory and logs | Doctor tests and actual local diagnostic run pass |

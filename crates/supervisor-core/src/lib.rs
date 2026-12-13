@@ -59,11 +59,80 @@ pub struct ReadinessRule {
     pub max_age: Option<Duration>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationStatus {
+    Registered,
+    Disabled,
+    Unknown,
+}
+
+impl RegistrationStatus {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Registered => "REGISTERED",
+            Self::Disabled => "DISABLED",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "REGISTERED" => Some(Self::Registered),
+            "DISABLED" => Some(Self::Disabled),
+            "UNKNOWN" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisabledReason {
+    NotEnabledByEnvironment,
+    MissingConfiguration,
+    PlatformMismatch,
+    EnvironmentVariable,
+    ManualOverride,
+    DependencyMissing,
+    SecurityPolicy,
+}
+
+impl DisabledReason {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotEnabledByEnvironment => "NOT_ENABLED_BY_ENVIRONMENT",
+            Self::MissingConfiguration => "MISSING_CONFIGURATION",
+            Self::PlatformMismatch => "PLATFORM_MISMATCH",
+            Self::EnvironmentVariable => "ENVIRONMENT_VARIABLE",
+            Self::ManualOverride => "MANUAL_OVERRIDE",
+            Self::DependencyMissing => "DEPENDENCY_MISSING",
+            Self::SecurityPolicy => "SECURITY_POLICY",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "NOT_ENABLED_BY_ENVIRONMENT" => Some(Self::NotEnabledByEnvironment),
+            "MISSING_CONFIGURATION" => Some(Self::MissingConfiguration),
+            "PLATFORM_MISMATCH" => Some(Self::PlatformMismatch),
+            "ENVIRONMENT_VARIABLE" => Some(Self::EnvironmentVariable),
+            "MANUAL_OVERRIDE" => Some(Self::ManualOverride),
+            "DEPENDENCY_MISSING" => Some(Self::DependencyMissing),
+            "SECURITY_POLICY" => Some(Self::SecurityPolicy),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerDefinition {
     pub id: &'static str,
     pub executable_name: &'static str,
     pub executable_version: &'static str,
+    pub registration_status: RegistrationStatus,
+    pub disabled_reason: Option<DisabledReason>,
+    pub environment_variable: Option<&'static str>,
     pub readiness_rules: Vec<ReadinessRule>,
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
@@ -97,10 +166,11 @@ impl WorkerRegistry {
         }
     }
 
-    /// Registry for the local Agent: the sample worker plus the enabled domain workers.
+    /// Registry for the local Agent: the sample worker plus all domain workers.
     ///
-    /// Domain workers are registered only when explicitly enabled, so a default installation
-    /// does not run a service that cannot collect or scan anything.
+    /// Domain workers that are not enabled by the environment remain in the inventory
+    /// but are marked as DISABLED so they are not spawned and are distinguishable
+    /// from failed or missing services.
     #[must_use]
     pub fn local_with_version(
         executable_version: &'static str,
@@ -112,33 +182,45 @@ impl WorkerRegistry {
     ) -> Self {
         let mut sample = sample_worker_definition();
         sample.executable_version = executable_version;
-        let mut workers = vec![sample];
-        if market_worker_enabled {
-            let mut market = market_worker_definition();
-            market.executable_version = executable_version;
-            workers.push(market);
+
+        let mut market = market_worker_definition();
+        market.executable_version = executable_version;
+        if !market_worker_enabled {
+            market.registration_status = RegistrationStatus::Disabled;
+            market.disabled_reason = Some(DisabledReason::NotEnabledByEnvironment);
         }
-        if research_worker_enabled {
-            let mut research = research_worker_definition();
-            research.executable_version = executable_version;
-            workers.push(research);
+
+        let mut research = research_worker_definition();
+        research.executable_version = executable_version;
+        if !research_worker_enabled {
+            research.registration_status = RegistrationStatus::Disabled;
+            research.disabled_reason = Some(DisabledReason::NotEnabledByEnvironment);
         }
-        if news_worker_enabled {
-            let mut news = news_worker_definition();
-            news.executable_version = executable_version;
-            workers.push(news);
+
+        let mut news = news_worker_definition();
+        news.executable_version = executable_version;
+        if !news_worker_enabled {
+            news.registration_status = RegistrationStatus::Disabled;
+            news.disabled_reason = Some(DisabledReason::NotEnabledByEnvironment);
         }
-        if ai_worker_enabled {
-            let mut ai = ai_worker_definition();
-            ai.executable_version = executable_version;
-            workers.push(ai);
+
+        let mut ai = ai_worker_definition();
+        ai.executable_version = executable_version;
+        if !ai_worker_enabled {
+            ai.registration_status = RegistrationStatus::Disabled;
+            ai.disabled_reason = Some(DisabledReason::NotEnabledByEnvironment);
         }
-        if notification_worker_enabled {
-            let mut notif = notification_worker_definition();
-            notif.executable_version = executable_version;
-            workers.push(notif);
+
+        let mut notif = notification_worker_definition();
+        notif.executable_version = executable_version;
+        if !notification_worker_enabled {
+            notif.registration_status = RegistrationStatus::Disabled;
+            notif.disabled_reason = Some(DisabledReason::NotEnabledByEnvironment);
         }
-        Self { workers }
+
+        Self {
+            workers: vec![sample, market, research, news, ai, notif],
+        }
     }
 
     #[must_use]
@@ -148,8 +230,15 @@ impl WorkerRegistry {
             .find(|worker| worker.id == service_definition_id)
     }
 
-    /// All registered worker definitions in registration order.
+    /// Registered worker definitions (not disabled) in registration order.
     pub fn iter(&self) -> impl Iterator<Item = &WorkerDefinition> {
+        self.workers
+            .iter()
+            .filter(|w| w.registration_status == RegistrationStatus::Registered)
+    }
+
+    /// All known worker definitions (inventory) including disabled ones.
+    pub fn all(&self) -> impl Iterator<Item = &WorkerDefinition> {
         self.workers.iter()
     }
 }
@@ -174,6 +263,8 @@ pub struct ServiceState {
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
     pub readiness: Readiness,
+    pub registration_status: RegistrationStatus,
+    pub disabled_reason: Option<DisabledReason>,
     pub process_alive: Option<bool>,
     pub process_identity: Option<WorkerProcessIdentity>,
     handshake_complete: bool,
@@ -196,6 +287,8 @@ impl ServiceState {
             desired_state: DesiredState::Stopped,
             observed_state: ObservedState::Unknown,
             readiness: Readiness::Unknown,
+            registration_status: RegistrationStatus::Registered,
+            disabled_reason: None,
             process_alive: None,
             process_identity: None,
             handshake_complete: false,
@@ -504,6 +597,9 @@ pub fn sample_worker_definition() -> WorkerDefinition {
             "tm-trading-sample-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: None,
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -542,6 +638,9 @@ pub fn market_worker_definition() -> WorkerDefinition {
             "tm-trading-market-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: Some("TM_TRADING_MARKET_WORKER_ENABLED"),
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -592,6 +691,9 @@ pub fn research_worker_definition() -> WorkerDefinition {
             "tm-trading-research-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: Some("TM_TRADING_RESEARCH_WORKER_ENABLED"),
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -640,6 +742,9 @@ pub fn news_worker_definition() -> WorkerDefinition {
             "tm-trading-news-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: Some("TM_TRADING_NEWS_WORKER_ENABLED"),
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -690,6 +795,9 @@ pub fn ai_worker_definition() -> WorkerDefinition {
             "tm-trading-ai-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: Some("TM_TRADING_AI_WORKER_ENABLED"),
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -740,6 +848,9 @@ pub fn notification_worker_definition() -> WorkerDefinition {
             "tm-trading-notification-worker"
         },
         executable_version: env!("CARGO_PKG_VERSION"),
+        registration_status: RegistrationStatus::Registered,
+        disabled_reason: None,
+        environment_variable: Some("TM_TRADING_NOTIFICATION_WORKER_ENABLED"),
         readiness_rules: vec![
             ReadinessRule {
                 id: "process-alive",
@@ -895,13 +1006,26 @@ mod tests {
     fn domain_workers_are_only_registered_when_they_are_enabled() {
         let disabled =
             WorkerRegistry::local_with_version("0.1.0", false, false, false, false, false);
+        // Only the sample worker is registered; disabled domain workers remain in the
+        // inventory so they can be reported, but are excluded from the registered set.
         assert_eq!(disabled.iter().count(), 1);
         assert!(disabled.get(SAMPLE_WORKER_ID).is_some());
-        assert!(disabled.get(MARKET_WORKER_ID).is_none());
-        assert!(disabled.get(RESEARCH_WORKER_ID).is_none());
-        assert!(disabled.get(NEWS_WORKER_ID).is_none());
-        assert!(disabled.get(AI_WORKER_ID).is_none());
-        assert!(disabled.get(NOTIFICATION_WORKER_ID).is_none());
+        for id in [
+            MARKET_WORKER_ID,
+            RESEARCH_WORKER_ID,
+            NEWS_WORKER_ID,
+            AI_WORKER_ID,
+            NOTIFICATION_WORKER_ID,
+        ] {
+            let worker = disabled
+                .get(id)
+                .expect("disabled worker remains in inventory");
+            assert_eq!(worker.registration_status, RegistrationStatus::Disabled);
+            assert_eq!(
+                worker.disabled_reason,
+                Some(DisabledReason::NotEnabledByEnvironment)
+            );
+        }
 
         let news = WorkerRegistry::local_with_version("0.1.0", false, false, true, false, false);
         assert_eq!(news.iter().count(), 2);

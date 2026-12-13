@@ -447,6 +447,8 @@ mod service_tests {
             desired_state: tm_trading_contracts::DesiredStateDto::Running,
             observed_state: tm_trading_contracts::ObservedStateDto::Running,
             readiness: tm_trading_contracts::ReadinessDto::Ready,
+            registration_status: tm_trading_contracts::RegistrationStatusDto::Registered,
+            disabled_reason: None,
             process_alive: Some(true),
             restart_count: 0,
             last_exit_code: None,
