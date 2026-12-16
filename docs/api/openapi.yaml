@@ -3063,6 +3063,8 @@ components:
       - default_model
       - timeout_ms
       - api_key_env
+      - model_discovery
+      - quota_state
       - health_state
       - created_at
       - updated_at
@@ -3095,6 +3097,12 @@ components:
           - string
           - 'null'
           format: date-time
+        model_discovery:
+          type: string
+          description: 'Model discovery capability of the adapter kind: `SUPPORTED` or `UNSUPPORTED`.'
+        quota_state:
+          type: string
+          description: 'Quota capability of the adapter kind: `SUPPORTED`, `UNSUPPORTED`, or `UNKNOWN`.'
         timeout_ms:
           type: integer
           format: int64

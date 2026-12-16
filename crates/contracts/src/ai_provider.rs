@@ -12,6 +12,10 @@ pub struct AiProviderProfileDto {
     pub default_model: String,
     pub timeout_ms: u64,
     pub api_key_env: String,
+    /// Model discovery capability of the adapter kind: `SUPPORTED` or `UNSUPPORTED`.
+    pub model_discovery: String,
+    /// Quota capability of the adapter kind: `SUPPORTED`, `UNSUPPORTED`, or `UNKNOWN`.
+    pub quota_state: String,
     pub health_state: String,
     pub last_health_check_at: Option<DateTime<Utc>>,
     pub last_error_code: Option<String>,

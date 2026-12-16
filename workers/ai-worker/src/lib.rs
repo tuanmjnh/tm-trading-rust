@@ -610,6 +610,34 @@ mod tests {
         AiRouteExecutor::new(routes, provider_store, model_store, resolver)
     }
 
+    #[test]
+    fn environment_resolver_reports_a_missing_key_as_a_sanitized_error() {
+        let profile = AiProviderProfile::new(NewAiProviderProfile {
+            id: "provider-missing".to_owned(),
+            kind: AiProviderKind::OpenAiCompatible,
+            display_name: "missing".to_owned(),
+            base_url: "https://example.com/v1".to_owned(),
+            default_model: "model-a".to_owned(),
+            timeout_ms: 5_000,
+            api_key_env: "TM_TRADING_AI_TEST_UNSET_KEY_7F3A".to_owned(),
+            created_at: at(),
+        })
+        .unwrap();
+        let model = model("model-missing", "provider-missing", None);
+        let error =
+            match EnvironmentAiProviderResolver.resolve(&profile, &model, Duration::from_secs(1)) {
+                Ok(_) => panic!("an unset key must fail resolution"),
+                Err(error) => error,
+            };
+        assert!(matches!(error, AiProviderError::MissingApiKey));
+        assert_eq!(error.code(), "missing_api_key");
+        assert!(
+            !error
+                .to_string()
+                .contains("TM_TRADING_AI_TEST_UNSET_KEY_7F3A")
+        );
+    }
+
     #[tokio::test]
     async fn a_readiness_probe_accepts_a_schema_valid_provider_response() {
         let primary = MockProvider::new(

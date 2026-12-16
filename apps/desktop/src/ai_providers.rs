@@ -130,6 +130,8 @@ pub fn AiProviderPanel(
     let mut new_model_streaming = use_signal(|| true);
     let mut new_model_json = use_signal(|| true);
 
+    let mut model_search = use_signal(String::new);
+
     let mut show_add_route = use_signal(|| false);
     let mut new_route_task = use_signal(|| "research_explanation".to_owned());
     let mut new_route_primary = use_signal(String::new);
@@ -144,6 +146,18 @@ pub fn AiProviderPanel(
     });
     let providers_list = state.profiles.as_ref().cloned().unwrap_or_default();
     let registered_models = state.models.as_ref().cloned().unwrap_or_default();
+    let model_query = model_search().trim().to_lowercase();
+    let filtered_models: Vec<AiModelDto> = registered_models
+        .iter()
+        .filter(|model| {
+            model_query.is_empty()
+                || model.display_name.to_lowercase().contains(&model_query)
+                || model.id.to_lowercase().contains(&model_query)
+                || model.model_id.to_lowercase().contains(&model_query)
+                || model.provider_id.to_lowercase().contains(&model_query)
+        })
+        .cloned()
+        .collect();
 
     rsx! {
         section { class: "panel ai-provider-panel",
@@ -218,7 +232,12 @@ pub fn AiProviderPanel(
                                                     div { class: "service-name", "{profile.display_name}" }
                                                     div { class: "service-instance", "{profile.id}" }
                                                 }
-                                                td { span { class: "timeframe-chip", "{profile.kind}" } }
+                                                td {
+                                                    span { class: "timeframe-chip", "{profile.kind}" }
+                                                    div { class: "service-instance",
+                                                        "{strings.ai_provider_discovery_unsupported} · {strings.ai_provider_quota_unknown}"
+                                                    }
+                                                }
                                                 td { class: "signal-source", "{profile.default_model}" }
                                                 td {
                                                     span { class: "pill {health_class(&profile.health_state)}",
@@ -266,6 +285,15 @@ pub fn AiProviderPanel(
                     }
                 }
             }
+            div { class: "watchlist-create",
+                input {
+                    class: "text-input",
+                    value: "{model_search()}",
+                    placeholder: "{strings.ai_models_search_placeholder}",
+                    aria_label: "{strings.ai_models_search_placeholder}",
+                    oninput: move |event| model_search.set(event.value()),
+                }
+            }
             if let Some(error) = state.models_error.as_ref() {
                 div { class: "banner error", role: "alert", "{error}" }
             }
@@ -291,7 +319,12 @@ pub fn AiProviderPanel(
                         p { "{strings.ai_models_empty_hint}" }
                     }
                 },
-                Some(models) => rsx! {
+                Some(_) if filtered_models.is_empty() => rsx! {
+                    div { class: "empty",
+                        p { class: "empty-title", "{strings.ai_models_search_empty}" }
+                    }
+                },
+                Some(_) => rsx! {
                     div { class: "table-wrap",
                         table { class: "services ai-provider-table",
                             thead {
@@ -307,7 +340,7 @@ pub fn AiProviderPanel(
                                 }
                             }
                             tbody {
-                                for model in models.iter() {
+                                for model in filtered_models.iter() {
                                     {
                                         let model_id = model.id.clone();
                                         let del_id = model.id.clone();
@@ -751,6 +784,8 @@ mod tests {
             default_model: "model-a".to_owned(),
             timeout_ms: 5_000,
             api_key_env: "TM_TRADING_AI_PRIMARY_KEY".to_owned(),
+            model_discovery: "UNSUPPORTED".to_owned(),
+            quota_state: "UNKNOWN".to_owned(),
             health_state: health.to_owned(),
             last_health_check_at: Some(now),
             last_error_code: None,

@@ -143,6 +143,9 @@ pub(crate) fn to_dto(profile: &AiProviderProfile) -> AiProviderProfileDto {
         default_model: profile.default_model().to_owned(),
         timeout_ms: profile.timeout_ms(),
         api_key_env: profile.api_key_env().to_owned(),
+        // Provider adapters expose health and generation only; do not invent a catalogue or quota.
+        model_discovery: "UNSUPPORTED".to_owned(),
+        quota_state: "UNKNOWN".to_owned(),
         health_state: profile.health_state().as_str().to_owned(),
         last_health_check_at: profile.last_health_check_at(),
         last_error_code: profile.last_error_code().map(str::to_owned),

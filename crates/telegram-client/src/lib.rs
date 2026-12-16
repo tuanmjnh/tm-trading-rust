@@ -345,6 +345,114 @@ mod tests {
         assert_eq!(safe_truncate_chars(emoji_str, 3), "🚀📈🔥");
     }
 
+    async fn spawn_telegram_mock(status: &'static str, body: String, delay: Duration) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).await;
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn send_message_requires_a_chat_id_and_text() {
+        let token = TelegramBotToken::new("123456:ABC-DEF").unwrap();
+        let client = TelegramClient::new(token, Some("http://127.0.0.1:9"), None).unwrap();
+        assert_eq!(
+            client.send_message("  ", "hello").await.unwrap_err(),
+            TelegramError::EmptyChatId
+        );
+        assert_eq!(
+            client.send_message("12345", "  ").await.unwrap_err(),
+            TelegramError::EmptyText
+        );
+    }
+
+    #[tokio::test]
+    async fn send_message_reports_verified_delivery() {
+        let base = spawn_telegram_mock(
+            "200 OK",
+            r#"{"ok":true,"result":{"message_id":42}}"#.to_owned(),
+            Duration::ZERO,
+        )
+        .await;
+        let token = TelegramBotToken::new("123456:ABC-DEF").unwrap();
+        let client = TelegramClient::new(token, Some(&base), None).unwrap();
+        let outcome = client.send_message("12345", "hello").await.unwrap();
+        assert!(outcome.ok);
+        assert!(outcome.accepted);
+        assert_eq!(outcome.message_id.as_deref(), Some("42"));
+        assert!(outcome.description.is_none());
+    }
+
+    #[tokio::test]
+    async fn send_message_classifies_invalid_token_as_permanent_and_redacts_it() {
+        let secret = "123456:SECRET-TOKEN";
+        let base = spawn_telegram_mock(
+            "401 Unauthorized",
+            format!(r#"{{"ok":false,"error_code":401,"description":"Unauthorized bot{secret}"}}"#),
+            Duration::ZERO,
+        )
+        .await;
+        let token = TelegramBotToken::new(secret).unwrap();
+        let client = TelegramClient::new(token, Some(&base), None).unwrap();
+        let outcome = client.send_message("12345", "hello").await.unwrap();
+        assert!(!outcome.ok);
+        assert!(!outcome.accepted);
+        assert!(!outcome.retryable);
+        assert_eq!(outcome.error_code, Some(401));
+        let description = outcome.description.unwrap_or_default();
+        assert!(!description.contains(secret));
+        assert!(description.contains("***REDACTED***"));
+    }
+
+    #[tokio::test]
+    async fn send_message_reports_429_as_retryable_with_retry_after() {
+        let base = spawn_telegram_mock(
+            "429 Too Many Requests",
+            r#"{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":3}}"#.to_owned(),
+            Duration::ZERO,
+        )
+        .await;
+        let token = TelegramBotToken::new("123456:ABC-DEF").unwrap();
+        let client = TelegramClient::new(token, Some(&base), None).unwrap();
+        let outcome = client.send_message("12345", "hello").await.unwrap();
+        assert!(!outcome.ok);
+        assert!(outcome.retryable);
+        assert_eq!(outcome.error_code, Some(429));
+        assert_eq!(outcome.retry_after_ms, Some(3_000));
+    }
+
+    #[tokio::test]
+    async fn send_message_reports_a_network_timeout_as_retryable_without_leaking_the_token() {
+        let secret = "123456:TIMEOUT-SECRET";
+        let base = spawn_telegram_mock(
+            "200 OK",
+            r#"{"ok":true,"result":{"message_id":1}}"#.to_owned(),
+            Duration::from_millis(500),
+        )
+        .await;
+        let token = TelegramBotToken::new(secret).unwrap();
+        let client =
+            TelegramClient::new(token, Some(&base), Some(Duration::from_millis(50))).unwrap();
+        let outcome = client.send_message("12345", "hello").await.unwrap();
+        assert!(!outcome.ok);
+        assert!(!outcome.accepted);
+        assert!(outcome.retryable);
+        assert!(!outcome.description.unwrap_or_default().contains(secret));
+    }
+
     #[test]
     fn base_url_enforces_https_for_remote_hosts() {
         let token = TelegramBotToken::new("123456:ABC-DEF").unwrap();
