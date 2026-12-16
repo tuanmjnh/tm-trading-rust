@@ -2,45 +2,62 @@
 
 ## 1. Core Design Concept
 
-The TM Trading Desktop UI is redesigned from a multi-tab navigation model into a **single, information-dense Bento/Split Unified Dashboard**.
+The TM Trading Desktop UI uses one **single-dashboard** layout. There is no top-level
+tab navigation. Primary metrics, service state, watchlist, research events, news, and AI
+briefings are visible on one screen. Detail views and configuration open as `Modal` or
+`Slideover` overlays.
 
-### Key Tenets:
-1. **Zero Tab Context-Switching**: All primary operational metrics, service controls, live market data, research signals, news headlines, and notification statuses are visible on one cohesive screen.
-2. **Dense Bento Grid Layout**: Proportional, high-contrast cards providing immediate situational awareness at a glance.
-3. **Modal & Slideover Overlays**: In-depth investigations, log viewers, AI provider CRUD forms, Telegram channel wizards, and system diagnostics open as non-disruptive modals or slideovers without leaving the dashboard context.
-4. **Bilingual Localization**: Full English (`en`) and Vietnamese (`vi`) support with dynamic runtime toggling.
+- The desktop polls `/api/v1/dashboard/summary` for the KPI strip. Each KPI shows a real
+  repository aggregate or `—` when the section reports `ERROR`. The API also sets a
+  section `status` (`ok`, `empty`, `partial`, `stale`, `error`) and an `error_code`.
+- Worker KPI counts exclude the diagnostic `sample-worker`.
+- Localization uses the EN/VI `i18n` layer for user-facing labels.
 
----
+## 2. Dashboard Layout (Current)
 
-## 2. Dashboard Layout Anatomy
-
-```
-+---------------------------------------------------------------------------------------+
-|  HEADER: App Title | System Status Pill | Mongo Status | Refresh Timer | Lang | Config |
-+---------------------------------------------------------------------------------------+
-|  KPI SUMMARY CARDS (7 Bento Tiles):                                                  |
-|  [ Services: 6/6 ] [ Market: 3 Syms ] [ Signals: 24h ] [ News: 48 ] [ AI Jobs ] ...  |
-+---------------------------------------------------------------------------------------+
-|  SPLIT SECTION 1: Service Control Center (Left) & Market Snapshot (Right)            |
-|  - Table of 6 Workers (State, PID, Health, Actions)  | - Live Tickers, 24h Chg, High  |
-+---------------------------------------------------------------------------------------+
-|  SPLIT SECTION 2: Research Signals (Left) & News / AI Briefings (Right)              |
-|  - VSA / Trend / Price-Action Signals with Badges    | - Latest Articles & AI Briefs  |
-+---------------------------------------------------------------------------------------+
-|  FOOTER SECTION: Outbox Delivery Queue & System Health Bar                            |
-+---------------------------------------------------------------------------------------+
-```
-
----
+1. **Title bar** — brand, connection state, business-worker readiness ratio, last refresh
+   time, language switch, quick settings dropdown, window controls.
+2. **KPI strip** — six cards sourced from `GET /api/v1/dashboard/summary`:
+   Market (tracked symbols, closed candles, last candle time), Signals (all-time and 24h
+   counts), News (all-time, 24h and enabled sources), AI (briefings, queued and completed
+   jobs), Notifications (sent, queued, failed), Workers (ready/total plus running,
+   degraded, failed and stopped counts).
+3. **Market Pulse** — ranked movers from `/api/v1/market/pulse` (bounded rows).
+4. **Service Fleet** — per-worker chips with readiness, retry-blocked marker, and a
+   `Clear Retry Block` action; opens the service detail slideover.
+5. **Funding & Liquidation** and **Market Intelligence** summaries.
+6. **Watchlist** — visible table for the authenticated owner's watchlists with latest
+   closed candle price, change, volume, last closed time, source state, and latest signal.
+   Rows are bounded to 100.
+7. **Signal Center** — visible research event table (newest first, API-bounded to 25 rows)
+   with quality, freshness, source, and detail slideover.
+8. **News & Events** — visible news table (API-bounded to 25 rows) with publisher,
+   published and ingested timestamps, market group, tags, and freshness.
+9. **AI Briefings** — visible briefing list with job status and evidence counts, plus a
+   request form for the selected research event.
 
 ## 3. Detail Views via Overlays
 
-| Interaction | Trigger | Overlay Type | Contents |
-|---|---|---|---|
-| **Service Details & Logs** | Service Control Center row action | `Slideover` | Full process identity, readiness rule evaluations, restart counts, live supervisor log stream. |
-| **Research Signal Details** | Clicking any signal card | `Slideover` | Timeframe, bar index, volume spread analysis metadata, confidence score, price charts. |
-| **News Article Detail** | Clicking any news card | `Slideover` | Source metadata, full excerpt, tags, original URL link, sentiment score. |
-| **AI Briefing Exploration** | Clicking an AI briefing card | `Slideover` | Synthesis narrative, evidence citations, market bias, uncertainties. |
-| **AI Provider / Route CRUD** | Header Settings dropdown or KPI | `Modal` | Manage provider profiles (Gemini, OpenRouter, OpenAI), models, and route mappings. |
-| **Telegram Setup Wizard** | Notification status tile or Settings | `Modal` | Bot token configuration, chat ID testing, message delivery audit. |
-| **Add Watchlist Symbol** | Market Snapshot action | `Modal` | Fast symbol addition form with validation. |
+| Interaction | Trigger | Overlay Type |
+|---|---|---|
+| Service details and logs | Service row or fleet | `Slideover` |
+| Research event provenance | Signal row or KPI | `Slideover` |
+| News detail | News row or KPI | `Slideover` |
+| AI briefing detail | Briefing row or KPI | `Slideover` |
+| Watchlist management | Watchlist header or KPI | `Modal` |
+| AI providers, models, routes | Settings dropdown | `Slideover` |
+| Notifications and outbox | Settings dropdown or KPI | `Slideover` |
+| Diagnostics and backup | Settings dropdown | `Slideover` |
+| Funding and liquidation | Panel button | `Slideover` |
+| Market intelligence | Panel button | `Slideover` |
+
+## 4. Data Truth Rules
+
+- A numeric value is shown only when its query succeeded. A failed section shows `—` and
+  the error banner, never a zero or placeholder.
+- The desktop keeps the last good summary in memory and shows the API error banner when a
+  refresh fails.
+- `last_candle_at` is the stored candle open time; it is labeled as the last closed
+  candle, not a live price.
+- `last_sent_at` is the outcome time of the newest confirmed delivery.
+- No execution, order, balance, or position controls exist in the UI.

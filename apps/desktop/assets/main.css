@@ -1887,6 +1887,13 @@ td.numeric {
   align-items: stretch;
 }
 
+.bento-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
 @media (max-width: 1020px) {
   .bento-row-latest {
     grid-template-columns: 1fr;

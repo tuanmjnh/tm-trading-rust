@@ -26,20 +26,21 @@ use slideover::Slideover;
 use tm_trading_api_client::{ManagementApiClient, new_idempotency_key};
 use tm_trading_config::{CombinedSource, ConfigSource, LogFormat};
 use tm_trading_contracts::{
-    AiBriefingQueryDto, AiJobQueryDto, AiJobTaskDto, MarketFundingDto, MarketIntelligenceDto,
-    MarketLiquidationDto, MarketMoverDto, MarketOverviewDto, MarketPulseDto, MarketStateDto,
-    MarketSymbolDto, NewAiJobDto, NewAiModelDto, NewAiProviderProfileDto, NewAiTaskRouteDto,
-    NewsQueryDto, NotificationLogQueryDto, NotificationOutboxQueryDto, NotificationSummaryQueryDto,
-    OperationActionDto, OperationResponse, OperationStatusDto, ResearchEventQueryDto,
-    SendTestNotificationRequest, ServiceSnapshot, WatchlistDto,
+    AiBriefingQueryDto, AiJobQueryDto, AiJobTaskDto, DashboardSectionStatus, DashboardSummaryDto,
+    MarketFundingDto, MarketIntelligenceDto, MarketLiquidationDto, MarketMoverDto,
+    MarketOverviewDto, MarketPulseDto, MarketStateDto, MarketSymbolDto, NewAiJobDto, NewAiModelDto,
+    NewAiProviderProfileDto, NewAiTaskRouteDto, NewsQueryDto, NotificationLogQueryDto,
+    NotificationOutboxQueryDto, NotificationSummaryQueryDto, OperationActionDto, OperationResponse,
+    OperationStatusDto, ResearchEventDto, ResearchEventQueryDto, SendTestNotificationRequest,
+    ServiceSnapshot, WatchlistDto,
 };
 
-use ai_briefings::{AiBriefingPanelState, AiBriefingSlideover};
+use ai_briefings::{AiBriefingPanel, AiBriefingPanelState, AiBriefingSlideover};
 use ai_providers::{AiProviderPanel, AiProviderPanelState};
 use i18n::{Locale, UiStrings};
 use news::{NewsItemSlideover, NewsPanel, NewsPanelState};
 use notifications::{NotificationCenterPanel, NotificationPanelState};
-use signal_center::{ResearchEventSlideover, ResearchPanelState};
+use signal_center::{ResearchEventSlideover, ResearchPanelState, SignalCenterPanel};
 use system_diagnostics::{SystemDiagnosticsPanel, SystemDiagnosticsPanelState};
 use webview2_check::detect_webview2_runtime;
 
@@ -345,6 +346,8 @@ fn App() -> Element {
     let notifications = use_signal(NotificationPanelState::default);
     let system_diagnostics =
         use_signal(|| SystemDiagnosticsPanelState::new(detect_webview2_runtime()));
+    let dashboard_summary = use_signal(|| Option::<DashboardSummaryDto>::None);
+    let dashboard_summary_error = use_signal(|| Option::<String>::None);
 
     let client_task = client.clone();
     let actions = use_coroutine(move |mut actions: UnboundedReceiver<UiAction>| {
@@ -361,6 +364,8 @@ fn App() -> Element {
         let mut ai_providers = ai_providers;
         let mut notifications = notifications;
         let mut system_diagnostics = system_diagnostics;
+        let (mut dashboard_summary, mut dashboard_summary_error) =
+            (dashboard_summary, dashboard_summary_error);
         async move {
             let mut tick: u64 = 0;
             loop {
@@ -610,6 +615,13 @@ fn App() -> Element {
                     }
                     Err(error) => connection.set(ConnectionState::Disconnected(error.to_string())),
                 }
+                match client.dashboard_summary().await {
+                    Ok(summary) => {
+                        dashboard_summary.set(Some(summary));
+                        dashboard_summary_error.set(None);
+                    }
+                    Err(error) => dashboard_summary_error.set(Some(error.to_string())),
+                }
                 refreshed_at.set(Some(chrono::Local::now().format("%H:%M:%S").to_string()));
 
                 let is_bg_tick = tick == 1 || tick.is_multiple_of(5);
@@ -840,6 +852,10 @@ fn App() -> Element {
     let rows = services();
     let lists = watchlists();
     let pulse = market_pulse();
+    let market_overview_state = market_overview();
+    let summary_state = dashboard_summary();
+    let summary_obj = summary_state.as_ref();
+    let summary_error_message = dashboard_summary_error();
     let watchlist_error_message = watchlist_error();
     let list_sender = actions;
     let refreshed_label = format!(
@@ -885,19 +901,24 @@ fn App() -> Element {
         .map_or("", |current| current.status.as_str())
         .to_owned();
 
-    // Derived final-state values for immediate display
-    let ready_services_count = rows
-        .iter()
-        .filter(|s| s.readiness == tm_trading_contracts::ReadinessDto::Ready)
-        .count();
-    let total_services_count = rows.len();
-    let pulse_state_label = pulse
-        .as_ref()
-        .map_or("N/A", |p| market_state_label(p.state, &strings()));
-    let outbox_count = notifications_state
-        .outbox
-        .as_ref()
-        .map_or(0, |items| items.len());
+    // Derived final-state values for immediate display. Worker counts exclude the
+    // diagnostic sample-worker and come from the aggregate summary when available.
+    let (ready_services_count, total_services_count) = summary_obj.map_or_else(
+        || {
+            let business: Vec<_> = rows
+                .iter()
+                .filter(|s| s.service_definition_id != "sample-worker")
+                .collect();
+            (
+                business
+                    .iter()
+                    .filter(|s| s.readiness == tm_trading_contracts::ReadinessDto::Ready)
+                    .count(),
+                business.len(),
+            )
+        },
+        |summary| (summary.services.ready, summary.services.total),
+    );
 
     let desktop_ctx = try_consume_context::<dioxus::desktop::DesktopContext>();
     let desktop_drag = desktop_ctx.clone();
@@ -906,8 +927,6 @@ fn App() -> Element {
     let desktop_max = desktop_ctx.clone();
     let desktop_close = desktop_ctx;
 
-    let movers_count = pulse.as_ref().map_or(0, |p| p.movers.len());
-    let pulse_timeframe = pulse.as_ref().map_or("1m", |p| p.timeframe.as_str());
     let latest_signal = research_events.first().cloned();
     let latest_news = news_state
         .items
@@ -1065,99 +1084,37 @@ fn App() -> Element {
                 }
             }
 
-            // 4-Column Final-State KPI Strip
-            section { class: "kpi-bento-grid",
-                button {
-                    class: "kpi-card interactive",
-                    type: "button",
-                    onclick: move |_| active_overlay.set(ActiveOverlay::WatchlistModal),
-                    div { class: "kpi-card-top",
-                        span { class: "kpi-card-label", "{strings().kpi_market}" }
-                        span { class: "kpi-card-icon", "📈" }
-                    }
-                    span { class: "kpi-card-value accent", "{pulse_state_label}" }
-                    span { class: "kpi-card-sub", "{movers_count} symbols · {pulse_timeframe}" }
+            if let Some(error) = summary_error_message.as_ref() {
+                div { class: "banner error", role: "alert",
+                    p { "{strings().data_unavailable}" }
+                    p { "{error}" }
                 }
-                {
-                    let signal_id = latest_signal.as_ref().map(|s| s.id.clone());
-                    let signal_val = latest_signal
-                        .as_ref()
-                        .map_or_else(|| "—".to_owned(), |s| s.symbol.clone());
-                    let signal_sub = latest_signal.as_ref().map_or_else(
-                        || strings().research_events_count.to_owned(),
-                        |s| format!("{} · {}", s.method, s.timeframe),
-                    );
-                    rsx! {
-                        button {
-                            class: "kpi-card interactive",
-                            type: "button",
-                            onclick: move |_| {
-                                if let Some(event_id) = signal_id.clone() {
-                                    research_open_sender.send(UiAction::OpenResearchEvent { event_id });
-                                }
-                            },
-                            div { class: "kpi-card-top",
-                                span { class: "kpi-card-label", "{strings().kpi_signals}" }
-                                span { class: "kpi-card-icon", "🎯" }
-                            }
-                            span { class: "kpi-card-value", "{signal_val}" }
-                            span { class: "kpi-card-sub", "{signal_sub}" }
-                        }
-                    }
-                }
-                {
-                    let news_id = latest_news.as_ref().map(|n| n.id.clone());
-                    let news_val = latest_news
-                        .as_ref()
-                        .map_or_else(|| "—".to_owned(), |n| n.source_id.clone());
-                    let news_sub = latest_news.as_ref().map_or_else(
-                        || "Market & macro feed".to_owned(),
-                        |n| n.title.clone(),
-                    );
-                    rsx! {
-                        button {
-                            class: "kpi-card interactive",
-                            type: "button",
-                            onclick: move |_| {
-                                if let Some(id) = news_id.clone() {
-                                    news_open_sender.send(UiAction::OpenNewsItem { news_id: id });
-                                }
-                            },
-                            div { class: "kpi-card-top",
-                                span { class: "kpi-card-label", "{strings().kpi_news}" }
-                                span { class: "kpi-card-icon", "📰" }
-                            }
-                            span { class: "kpi-card-value", "{news_val}" }
-                            span { class: "kpi-card-sub", "{news_sub}" }
-                        }
-                    }
-                }
-                {
-                    let briefing_id = latest_briefing.as_ref().map(|b| b.id.clone());
-                    let ai_val = latest_briefing
-                        .as_ref()
-                        .map_or_else(|| "—".to_owned(), |b| b.model_id.clone());
-                    let ai_sub = format!("Outbox: {outbox_count}");
-                    rsx! {
-                        button {
-                            class: "kpi-card interactive",
-                            type: "button",
-                            onclick: move |_| {
-                                if let Some(id) = briefing_id.clone() {
-                                    ai_briefing_open_sender.send(UiAction::OpenAiBriefing { briefing_id: id });
-                                } else {
-                                    active_overlay.set(ActiveOverlay::AiConfigSlideover);
-                                }
-                            },
-                            div { class: "kpi-card-top",
-                                span { class: "kpi-card-label", "{strings().ai_briefing}" }
-                                span { class: "kpi-card-icon", "🤖" }
-                            }
-                            span { class: "kpi-card-value", "{ai_val}" }
-                            span { class: "kpi-card-sub", "{ai_sub}" }
-                        }
-                    }
-                }
+            }
+
+            // KPI Strip sourced from the aggregate dashboard summary endpoint.
+            KpiStrip {
+                summary: summary_obj.cloned(),
+                strings: strings(),
+                ready_services_count,
+                total_services_count,
+                latest_signal_id: latest_signal.as_ref().map(|signal| signal.id.clone()),
+                latest_news_id: latest_news.as_ref().map(|item| item.id.clone()),
+                latest_briefing_id: latest_briefing.as_ref().map(|item| item.id.clone()),
+                on_market: move |_| active_overlay.set(ActiveOverlay::WatchlistModal),
+                on_signal: move |event_id| {
+                    research_open_sender.send(UiAction::OpenResearchEvent { event_id });
+                },
+                on_news: move |news_id| {
+                    news_open_sender.send(UiAction::OpenNewsItem { news_id });
+                },
+                on_briefing: move |briefing_id| {
+                    ai_briefing_open_sender.send(UiAction::OpenAiBriefing { briefing_id });
+                },
+                on_ai_config: move |_| active_overlay.set(ActiveOverlay::AiConfigSlideover),
+                on_notifications: move |_| {
+                    active_overlay.set(ActiveOverlay::NotificationsSlideover)
+                },
+                on_services: move |_| active_overlay.set(ActiveOverlay::ServicesFleetSlideover),
             }
 
             // Unified Bento Operations Workspace
@@ -1487,140 +1444,44 @@ fn App() -> Element {
                     }
                 }
 
-                // Row 2: Latest Final Snapshots (Latest Signal + Latest News + Latest AI Briefing)
-                div { class: "bento-row-latest",
-                    section { class: "panel",
-                        div { class: "panel-head",
-                            h2 { "{strings().signal_center}" }
-                            if let Some(sig) = latest_signal.as_ref() {
-                                span { class: "panel-meta", "{sig.timeframe} · {sig.method}" }
-                            }
-                        }
-                        if let Some(sig) = latest_signal.clone() {
-                            {
-                                let sig_id = sig.id.clone();
-                                let dir_label = match sig.direction {
-                                    1 => "BULL",
-                                    -1 => "BEAR",
-                                    _ => "NEUTRAL",
-                                };
-                                let dir_class = match sig.direction {
-                                    1 => "pill state-ok",
-                                    -1 => "pill state-failed",
-                                    _ => "pill state-partial",
-                                };
-                                let observed_time = sig.observed_at.format("%H:%M:%S UTC");
-                                rsx! {
-                                    div {
-                                        class: "latest-card-body interactive",
-                                        onclick: move |_| {
-                                            research_open_sender.send(UiAction::OpenResearchEvent {
-                                                event_id: sig_id.clone(),
-                                            });
-                                        },
-                                        div { class: "latest-card-header",
-                                            span { class: "latest-card-title", "{sig.symbol} · {sig.event_type}" }
-                                            span { class: "{dir_class}", "{dir_label}" }
-                                        }
-                                        p { class: "latest-card-meta",
-                                            "Score: {sig.score:.2} · {observed_time}"
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { class: "latest-card-empty", "—" }
-                        }
+                // Row 2: Full-detail panels visible on the primary dashboard.
+                div { class: "bento-stack",
+                    WatchlistOverview {
+                        watchlists: lists.clone(),
+                        overview: market_overview_state.clone(),
+                        signals: research_events.clone(),
+                        strings: strings(),
+                        on_open_signal: move |event_id| {
+                            research_open_sender.send(UiAction::OpenResearchEvent { event_id });
+                        },
+                        on_manage: move |_| active_overlay.set(ActiveOverlay::WatchlistModal),
                     }
-
-                    section { class: "panel",
-                        div { class: "panel-head",
-                            div { class: "panel-head-actions",
-                                h2 { "{strings().news_events}" }
-                                if let Some(item) = latest_news.as_ref() {
-                                    span { class: "panel-meta", "{item.source_id}" }
-                                }
-                            }
-                            button {
-                                class: "button compact",
-                                type: "button",
-                                onclick: move |_| active_overlay.set(ActiveOverlay::NewsListSlideover),
-                                "📰 {strings().view_details}"
-                            }
-                        }
-                        if let Some(err) = news_state.list_error.as_ref() {
-                            div { class: "latest-card-empty error-text", "{err}" }
-                        } else if let Some(item) = latest_news.clone() {
-                            {
-                                let item_id = item.id.clone();
-                                let ingested_time = item.ingested_at.format("%H:%M:%S UTC");
-                                rsx! {
-                                    div {
-                                        class: "latest-card-body interactive",
-                                        onclick: move |_| {
-                                            news_open_sender.send(UiAction::OpenNewsItem {
-                                                news_id: item_id.clone(),
-                                            });
-                                        },
-                                        div { class: "latest-card-header",
-                                            span { class: "latest-card-title", "{item.title}" }
-                                        }
-                                        p { class: "latest-card-meta",
-                                            "{item.market_group} · {ingested_time}"
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { class: "latest-card-empty", "—" }
-                        }
+                    SignalCenterPanel {
+                        state: research_state.clone(),
+                        strings: strings(),
+                        on_open: move |event_id| {
+                            research_open_sender.send(UiAction::OpenResearchEvent { event_id });
+                        },
                     }
-
-                    section { class: "panel",
-                        div { class: "panel-head",
-                            h2 { "{strings().ai_briefing}" }
-                            if let Some(sig) = latest_signal.clone() {
-                                button {
-                                    class: "button compact",
-                                    type: "button",
-                                    onclick: move |_| {
-                                        ai_briefing_request_sender.send(UiAction::RequestAiBriefing {
-                                            research_event_id: sig.id.clone(),
-                                        });
-                                    },
-                                    "✨ {strings().ai_briefing_request_button}"
-                                }
-                            }
-                        }
-                        if let Some(briefing) = latest_briefing.clone() {
-                            {
-                                let b_id = briefing.id.clone();
-                                let generated_time = briefing.generated_at.format("%H:%M:%S UTC");
-                                let headline = briefing
-                                    .facts
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or_else(|| briefing.model_id.clone());
-                                rsx! {
-                                    div {
-                                        class: "latest-card-body interactive",
-                                        onclick: move |_| {
-                                            ai_briefing_open_sender.send(UiAction::OpenAiBriefing {
-                                                briefing_id: b_id.clone(),
-                                            });
-                                        },
-                                        div { class: "latest-card-header",
-                                            span { class: "latest-card-title", "{headline}" }
-                                        }
-                                        p { class: "latest-card-meta",
-                                            "{briefing.model_id} · {generated_time}"
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { class: "latest-card-empty", "—" }
-                        }
+                    NewsPanel {
+                        state: news_state.clone(),
+                        strings: strings(),
+                        on_open: move |news_id| {
+                            news_open_sender.send(UiAction::OpenNewsItem { news_id });
+                        },
+                    }
+                    AiBriefingPanel {
+                        state: ai_briefings_state.clone(),
+                        strings: strings(),
+                        research_events: research_events.clone(),
+                        on_open: move |briefing_id| {
+                            ai_briefing_open_sender.send(UiAction::OpenAiBriefing { briefing_id });
+                        },
+                        on_request: move |research_event_id| {
+                            ai_briefing_request_sender.send(UiAction::RequestAiBriefing {
+                                research_event_id,
+                            });
+                        },
                     }
                 }
             }
@@ -2406,6 +2267,343 @@ fn WatchlistCard(
     }
 }
 
+#[component]
+fn KpiStrip(
+    summary: Option<DashboardSummaryDto>,
+    strings: UiStrings,
+    ready_services_count: usize,
+    total_services_count: usize,
+    latest_signal_id: Option<String>,
+    latest_news_id: Option<String>,
+    latest_briefing_id: Option<String>,
+    on_market: EventHandler<()>,
+    on_signal: EventHandler<String>,
+    on_news: EventHandler<String>,
+    on_briefing: EventHandler<String>,
+    on_ai_config: EventHandler<()>,
+    on_notifications: EventHandler<()>,
+    on_services: EventHandler<()>,
+) -> Element {
+    let summary = summary.as_ref();
+    let unavailable = strings.data_unavailable.to_owned();
+    let connecting = strings.connecting.to_owned();
+    let (market_val, market_sub) = match summary {
+        Some(summary) if summary.market.status != DashboardSectionStatus::Error => (
+            summary.market.tracked_symbols.to_string(),
+            format!(
+                "{} {} · {}",
+                summary.market.total_candles,
+                strings.kpi_candles,
+                summary.market.last_candle_at.map_or_else(
+                    || "—".to_owned(),
+                    |time| time.format("%m-%d %H:%M UTC").to_string(),
+                )
+            ),
+        ),
+        Some(_) => ("—".to_owned(), unavailable.clone()),
+        None => ("—".to_owned(), connecting.clone()),
+    };
+    let (signal_val, signal_sub) = match summary {
+        Some(summary) if summary.research.status != DashboardSectionStatus::Error => (
+            summary.research.total_events.to_string(),
+            format!("{} · 24h", summary.research.events_24h),
+        ),
+        Some(_) => ("—".to_owned(), unavailable.clone()),
+        None => ("—".to_owned(), connecting.clone()),
+    };
+    let (news_val, news_sub) = match summary {
+        Some(summary) if summary.news.status != DashboardSectionStatus::Error => (
+            summary.news.total_articles.to_string(),
+            format!(
+                "{} · 24h · {}/{} {}",
+                summary.news.articles_24h,
+                summary.news.active_sources,
+                summary.news.total_sources,
+                strings.kpi_sources
+            ),
+        ),
+        Some(_) => ("—".to_owned(), unavailable.clone()),
+        None => ("—".to_owned(), connecting.clone()),
+    };
+    let (ai_val, ai_sub) = match summary {
+        Some(summary) if summary.ai.status != DashboardSectionStatus::Error => (
+            summary.ai.total_briefings.to_string(),
+            format!(
+                "{} {} · {} {}",
+                summary.ai.queued_jobs,
+                strings.kpi_queued,
+                summary.ai.completed_jobs,
+                strings.kpi_completed
+            ),
+        ),
+        Some(_) => ("—".to_owned(), unavailable.clone()),
+        None => ("—".to_owned(), connecting.clone()),
+    };
+    let (notif_val, notif_sub) = match summary {
+        Some(summary) if summary.notifications.status != DashboardSectionStatus::Error => (
+            summary.notifications.sent.to_string(),
+            format!(
+                "{} {} · {} {}",
+                summary.notifications.queued,
+                strings.kpi_queued,
+                summary.notifications.failed,
+                strings.kpi_failed
+            ),
+        ),
+        Some(_) => ("—".to_owned(), unavailable.clone()),
+        None => ("—".to_owned(), connecting.clone()),
+    };
+    let (workers_sub, workers_detail) = match summary {
+        Some(summary) if summary.services.status != DashboardSectionStatus::Error => (
+            format!(
+                "{} {} · {} {}",
+                summary.services.running,
+                strings.kpi_running,
+                summary.services.degraded,
+                strings.kpi_degraded
+            ),
+            format!(
+                "{} {} · {} {}",
+                summary.services.failed,
+                strings.kpi_failed,
+                summary.services.stopped,
+                strings.kpi_stopped
+            ),
+        ),
+        Some(_) => (unavailable.clone(), String::new()),
+        None => (connecting.clone(), String::new()),
+    };
+
+    rsx! {
+        section { class: "kpi-bento-grid",
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| on_market.call(()),
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.kpi_market}" }
+                    span { class: "kpi-card-icon", "📈" }
+                }
+                span { class: "kpi-card-value accent", "{market_val}" }
+                span { class: "kpi-card-sub", "{market_sub}" }
+            }
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| {
+                    if let Some(event_id) = latest_signal_id.clone() {
+                        on_signal.call(event_id);
+                    }
+                },
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.kpi_signals}" }
+                    span { class: "kpi-card-icon", "🎯" }
+                }
+                span { class: "kpi-card-value", "{signal_val}" }
+                span { class: "kpi-card-sub", "{signal_sub}" }
+            }
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| {
+                    if let Some(news_id) = latest_news_id.clone() {
+                        on_news.call(news_id);
+                    }
+                },
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.kpi_news}" }
+                    span { class: "kpi-card-icon", "📰" }
+                }
+                span { class: "kpi-card-value", "{news_val}" }
+                span { class: "kpi-card-sub", "{news_sub}" }
+            }
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| {
+                    if let Some(briefing_id) = latest_briefing_id.clone() {
+                        on_briefing.call(briefing_id);
+                    } else {
+                        on_ai_config.call(());
+                    }
+                },
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.ai_briefing}" }
+                    span { class: "kpi-card-icon", "🤖" }
+                }
+                span { class: "kpi-card-value", "{ai_val}" }
+                span { class: "kpi-card-sub", "{ai_sub}" }
+            }
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| on_notifications.call(()),
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.kpi_notifications}" }
+                    span { class: "kpi-card-icon", "🔔" }
+                }
+                span { class: "kpi-card-value", "{notif_val}" }
+                span { class: "kpi-card-sub", "{notif_sub}" }
+            }
+            button {
+                class: "kpi-card interactive",
+                type: "button",
+                onclick: move |_| on_services.call(()),
+                div { class: "kpi-card-top",
+                    span { class: "kpi-card-label", "{strings.kpi_workers}" }
+                    span { class: "kpi-card-icon", "🛠️" }
+                }
+                span { class: "kpi-card-value", "{ready_services_count}/{total_services_count}" }
+                span { class: "kpi-card-sub", "{workers_sub}" }
+                if !workers_detail.is_empty() {
+                    span { class: "kpi-card-sub", "{workers_detail}" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn WatchlistOverview(
+    watchlists: Vec<WatchlistDto>,
+    overview: Option<MarketOverviewDto>,
+    signals: Vec<ResearchEventDto>,
+    strings: UiStrings,
+    on_open_signal: EventHandler<String>,
+    on_manage: EventHandler<()>,
+) -> Element {
+    let timeframe = overview
+        .as_ref()
+        .map_or_else(|| "1m".to_owned(), |overview| overview.timeframe.clone());
+    let symbols = overview
+        .as_ref()
+        .map(|overview| overview.symbols.clone())
+        .unwrap_or_default();
+    let mut rows: Vec<(
+        String,
+        String,
+        Option<MarketSymbolDto>,
+        Option<ResearchEventDto>,
+    )> = Vec::new();
+    for list in watchlists.iter() {
+        for symbol in list.symbols.iter() {
+            if rows.len() >= 100 {
+                break;
+            }
+            let market = symbols
+                .iter()
+                .find(|item| item.symbol.eq_ignore_ascii_case(symbol))
+                .cloned();
+            let signal = signals
+                .iter()
+                .find(|event| event.symbol.eq_ignore_ascii_case(symbol))
+                .cloned();
+            rows.push((list.name.clone(), symbol.clone(), market, signal));
+        }
+    }
+
+    rsx! {
+        section { class: "panel watchlist-overview-panel",
+            div { class: "panel-head",
+                div { class: "panel-head-actions",
+                    h2 { "{strings.watchlist_overview}" }
+                    span { class: "panel-meta", "{timeframe} · {strings.watchlist_overview_hint}" }
+                }
+                button {
+                    class: "button compact",
+                    type: "button",
+                    onclick: move |_| on_manage.call(()),
+                    "📋 {strings.watchlists_manage}"
+                }
+            }
+            if watchlists.is_empty() {
+                div { class: "empty",
+                    p { class: "empty-title", "{strings.watchlist_empty}" }
+                    p { "{strings.watchlist_empty_hint}" }
+                }
+            } else if rows.is_empty() {
+                div { class: "empty",
+                    p { class: "empty-title", "{strings.watchlist_empty_hint}" }
+                }
+            } else {
+                div { class: "table-wrap",
+                    table { class: "services watchlist-table",
+                        thead {
+                            tr {
+                                th { "{strings.market_symbol_column}" }
+                                th { class: "numeric", "{strings.market_last_close_column}" }
+                                th { class: "numeric", "{strings.market_change_column}" }
+                                th { class: "numeric", "{strings.watchlist_volume_column}" }
+                                th { "{strings.watchlist_time_column}" }
+                                th { "{strings.market_status_column}" }
+                                th { "{strings.latest_signal}" }
+                            }
+                        }
+                        tbody {
+                            for row in rows.iter() {
+                                {
+                                    let list_name = row.0.clone();
+                                    let symbol = row.1.clone();
+                                    let market = row.2.clone();
+                                    let signal = row.3.clone();
+                                    let last_close = market
+                                        .as_ref()
+                                        .map_or_else(|| "—".to_owned(), |m| format_number(m.last_close));
+                                    let change = market
+                                        .as_ref()
+                                        .map_or_else(|| "—".to_owned(), |m| format_percent(m.change_percent));
+                                    let volume = market
+                                        .as_ref()
+                                        .map_or_else(|| "—".to_owned(), |m| format_number(m.volume));
+                                    let time_text = market
+                                        .as_ref()
+                                        .and_then(|m| m.last_close_time)
+                                        .map_or_else(|| "—".to_owned(), |t| t.format("%m-%d %H:%M UTC").to_string());
+                                    let (state_class, state_label) = market.as_ref().map_or(
+                                        ("state-empty", "—"),
+                                        |m| (market_state_class(m.state), market_state_label(m.state, &strings)),
+                                    );
+                                    let signal_id = signal.as_ref().map(|event| event.id.clone());
+                                    let signal_text = signal.map_or_else(
+                                        || "—".to_owned(),
+                                        |event| format!("{} · {} · {}", event.event_type, event.method, event.timeframe),
+                                    );
+                                    let open_signal = on_open_signal;
+                                    rsx! {
+                                        tr {
+                                            td {
+                                                div { class: "service-name", "{symbol}" }
+                                                div { class: "service-instance", "{list_name}" }
+                                            }
+                                            td { class: "numeric", "{last_close}" }
+                                            td { class: "numeric", "{change}" }
+                                            td { class: "numeric", "{volume}" }
+                                            td { "{time_text}" }
+                                            td { span { class: "pill {state_class}", "{state_label}" } }
+                                            td {
+                                                if let Some(event_id) = signal_id {
+                                                    button {
+                                                        class: "signal-open",
+                                                        r#type: "button",
+                                                        onclick: move |_| open_signal.call(event_id.clone()),
+                                                        "{signal_text}"
+                                                    }
+                                                } else {
+                                                    "—"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Splits a comma-separated symbol field; the server does the real validation.
 fn short_service_name(definition_id: &str) -> &str {
     let trimmed = definition_id
@@ -2495,7 +2693,16 @@ mod tests {
 
     #[test]
     fn app_virtual_dom_renders_without_stack_overflow() {
-        let mut dom = VirtualDom::new(App);
-        dom.rebuild_in_place();
+        // The desktop binary is linked with an 8 MiB stack on Windows (see build.rs).
+        // The test harness thread uses a smaller default stack, so mirror the binary.
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut dom = VirtualDom::new(App);
+                dom.rebuild_in_place();
+            })
+            .expect("spawn render thread")
+            .join()
+            .expect("virtual DOM renders without stack overflow");
     }
 }
