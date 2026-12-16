@@ -7,7 +7,7 @@ use mongodb::{ClientSession, Collection, Database, IndexModel};
 use tm_trading_domain::{CANDLE_SCHEMA_VERSION, Candle, NewCandle};
 
 use crate::bson_support::{number_as_f64, number_as_i64, timestamp};
-use crate::{CandleRepository, CandleUpsertOutcome, RepositoryError};
+use crate::{CandleRepository, CandleStats, CandleUpsertOutcome, RepositoryError};
 
 /// Durable `candles` store matching the legacy recorder's document shape.
 ///
@@ -166,6 +166,28 @@ impl CandleRepository for MongoCandleRepository {
             .await?
             .map(from_document)
             .transpose()
+    }
+
+    async fn stats(&self) -> Result<CandleStats, RepositoryError> {
+        let total = self.collection.count_documents(doc! {}).await? as usize;
+        let latest = self
+            .collection
+            .find_one(doc! {})
+            .sort(doc! { "openTime": -1 })
+            .projection(doc! { "openTime": 1 })
+            .await?;
+        let last_open_time_ms = latest.and_then(|document| {
+            document.get("openTime").and_then(|value| match value {
+                Bson::Int64(value) => Some(*value),
+                Bson::Int32(value) => Some(i64::from(*value)),
+                Bson::Double(value) => Some(*value as i64),
+                _ => None,
+            })
+        });
+        Ok(CandleStats {
+            total,
+            last_open_time_ms,
+        })
     }
 }
 

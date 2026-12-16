@@ -461,6 +461,31 @@ impl AiJobRepository for MongoAiJobRepository {
         Ok(jobs)
     }
 
+    async fn status_counts(
+        &self,
+        owner_scope: &str,
+    ) -> Result<crate::AiJobStatusCounts, RepositoryError> {
+        let count = |status: &'static str| {
+            let collection = self.collection.clone();
+            let owner_scope = owner_scope.to_owned();
+            async move {
+                Ok::<usize, RepositoryError>(
+                    collection
+                        .count_documents(doc! { "ownerScope": owner_scope, "status": status })
+                        .await? as usize,
+                )
+            }
+        };
+        Ok(crate::AiJobStatusCounts {
+            queued: count(AiJobStatus::Queued.as_str()).await?,
+            claimed: count(AiJobStatus::Claimed.as_str()).await?,
+            succeeded: count(AiJobStatus::Succeeded.as_str()).await?,
+            failed: count(AiJobStatus::Failed.as_str()).await?,
+            expired: count(AiJobStatus::Expired.as_str()).await?,
+            outcome_unknown: count(AiJobStatus::OutcomeUnknown.as_str()).await?,
+        })
+    }
+
     async fn claim_next(
         &self,
         worker_id: &str,

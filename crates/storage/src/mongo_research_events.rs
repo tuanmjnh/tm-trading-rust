@@ -111,6 +111,26 @@ impl ResearchEventRepository for MongoResearchEventRepository {
         };
         Ok(Some(from_document(document)?))
     }
+
+    async fn count(&self, query: &ResearchEventQuery) -> Result<usize, RepositoryError> {
+        let mut filter = Document::new();
+        if let Some(owner) = &query.owner_scope {
+            filter.insert("ownerScope", owner.clone());
+        }
+        if let Some(symbol) = &query.symbol {
+            filter.insert("symbol", symbol.clone());
+        }
+        if let Some(timeframe) = &query.timeframe {
+            filter.insert("timeframe", timeframe.clone());
+        }
+        if let Some(event_type) = &query.event_type {
+            filter.insert("eventType", event_type.clone());
+        }
+        if let Some(since) = query.since {
+            filter.insert("detectedAt", doc! { "$gte": timestamp(since) });
+        }
+        Ok(self.collection.count_documents(filter).await? as usize)
+    }
 }
 
 fn fields(event: &ResearchEvent) -> Result<Document, RepositoryError> {

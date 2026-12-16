@@ -110,6 +110,28 @@ impl AiJobRepository for InMemoryAiJobRepository {
         Ok(jobs)
     }
 
+    async fn status_counts(
+        &self,
+        owner_scope: &str,
+    ) -> Result<crate::AiJobStatusCounts, RepositoryError> {
+        let state = self.state()?;
+        let mut counts = crate::AiJobStatusCounts::default();
+        for job in state
+            .values()
+            .filter(|job| job.owner_scope() == owner_scope)
+        {
+            match job.status() {
+                AiJobStatus::Queued => counts.queued += 1,
+                AiJobStatus::Claimed => counts.claimed += 1,
+                AiJobStatus::Succeeded => counts.succeeded += 1,
+                AiJobStatus::Failed => counts.failed += 1,
+                AiJobStatus::Expired => counts.expired += 1,
+                AiJobStatus::OutcomeUnknown => counts.outcome_unknown += 1,
+            }
+        }
+        Ok(counts)
+    }
+
     async fn claim_next(
         &self,
         worker_id: &str,

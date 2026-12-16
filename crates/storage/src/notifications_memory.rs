@@ -118,6 +118,7 @@ impl NotificationOutboxRepository for InMemoryNotificationOutboxRepository {
         let mut accepted = 0;
         let mut failed = 0;
         let mut dead = 0;
+        let mut last_sent_at: Option<DateTime<Utc>> = None;
 
         for item in state.values() {
             if let Some(owner) = owner_id
@@ -130,8 +131,17 @@ impl NotificationOutboxRepository for InMemoryNotificationOutboxRepository {
             }
             match item.state {
                 NotificationState::Queued => queued += 1,
-                NotificationState::Sent => sent += 1,
-                NotificationState::Accepted => accepted += 1,
+                NotificationState::Sent | NotificationState::Accepted => {
+                    if item.state == NotificationState::Sent {
+                        sent += 1;
+                    } else {
+                        accepted += 1;
+                    }
+                    let delivered_at = item.outcome_at.unwrap_or(item.updated_at);
+                    last_sent_at = Some(
+                        last_sent_at.map_or(delivered_at, |current| current.max(delivered_at)),
+                    );
+                }
                 NotificationState::Failed => failed += 1,
             }
         }
@@ -142,6 +152,7 @@ impl NotificationOutboxRepository for InMemoryNotificationOutboxRepository {
             accepted,
             failed,
             dead,
+            last_sent_at,
             generated_at: now,
         })
     }

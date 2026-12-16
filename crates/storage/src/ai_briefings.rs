@@ -42,4 +42,7 @@ pub trait AiBriefingRepository: Send + Sync {
         owner_scope: &str,
         briefing_id: &str,
     ) -> Result<Option<AiBriefing>, RepositoryError>;
+
+    /// All-time count of briefings for one owner scope.
+    async fn count(&self, owner_scope: &str) -> Result<usize, RepositoryError>;
 }

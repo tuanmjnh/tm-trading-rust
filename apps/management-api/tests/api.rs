@@ -2922,3 +2922,184 @@ async fn system_backup_restore_and_tamper_protection() {
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].name(), "Restored Crypto");
 }
+
+#[tokio::test]
+async fn dashboard_summary_uses_real_counts_timestamps_and_owner_scope() {
+    let state = state();
+    let owner = "test-operator";
+    let now = Utc::now();
+
+    state
+        .watchlists
+        .create(
+            owner,
+            "main",
+            &["BTCUSDT".to_owned(), "ETHUSDT".to_owned()],
+            now,
+        )
+        .await
+        .expect("watchlist");
+    state
+        .watchlists
+        .create("other-operator", "other", &["SOLUSDT".to_owned()], now)
+        .await
+        .expect("foreign watchlist");
+
+    let newer_open_time = now.timestamp_millis() - 60_000;
+    let older_open_time = now.timestamp_millis() - 120_000;
+    state
+        .candles
+        .upsert_closed(&[
+            test_candle("BTCUSDT", older_open_time, 100.0, 101.0, 1.0),
+            test_candle("BTCUSDT", newer_open_time, 101.0, 102.0, 1.0),
+        ])
+        .await
+        .expect("candles");
+    let newer_candle_at = Utc.timestamp_millis_opt(newer_open_time).single().unwrap();
+
+    let recent_event_at = now - Duration::hours(1);
+    let old_event_at = now - Duration::hours(48);
+    state
+        .research_events
+        .upsert(&[
+            research_event(owner, "BTCUSDT", "ST LONG", recent_event_at),
+            research_event(owner, "ETHUSDT", "ST SHORT", old_event_at),
+            research_event("other-operator", "SOLUSDT", "ST LONG", recent_event_at),
+        ])
+        .await
+        .expect("research events");
+
+    state
+        .news_items
+        .upsert_seen(&[
+            news_item("recent", NewsLevel::High, now, true),
+            news_item("old", NewsLevel::Med, now - Duration::hours(48), true),
+        ])
+        .await
+        .expect("news items");
+
+    let queued_job = AiJob::new(NewAiJob {
+        owner_scope: owner.to_owned(),
+        idempotency_key: "dashboard-job".to_owned(),
+        request_hash: "dashboard-job-hash".to_owned(),
+        correlation_id: uuid::Uuid::new_v4(),
+        task: AiTaskKind::ResearchExplanation,
+        research_event_ids: vec!["rev1_0123456789abcdef".to_owned()],
+        news_item_ids: Vec::new(),
+        requested_at: now,
+        expires_at: now + Duration::hours(1),
+    })
+    .unwrap();
+    state.ai_jobs.create(queued_job).await.expect("ai job");
+
+    let briefing_one = ai_briefing(owner, AiTaskKind::ResearchExplanation, 10);
+    let briefing_two = ai_briefing(owner, AiTaskKind::ResearchExplanation, 20);
+    let latest_briefing_at = briefing_two.generated_at();
+    state.ai_briefings.upsert(&briefing_one).await.unwrap();
+    state.ai_briefings.upsert(&briefing_two).await.unwrap();
+    state
+        .ai_briefings
+        .upsert(&ai_briefing(
+            "other-operator",
+            AiTaskKind::ResearchExplanation,
+            30,
+        ))
+        .await
+        .unwrap();
+
+    let sent_at = now - Duration::minutes(5);
+    let mut item = NotificationOutboxItem::new(
+        "evt_dashboard_001".to_owned(),
+        NotificationChannel::Telegram,
+        "signal_alert".to_owned(),
+        NotificationPriority::Important,
+        now,
+        now,
+    )
+    .expect("outbox item");
+    item.owner_id = Some(owner.to_owned());
+    state
+        .notification_outbox
+        .enqueue(item.clone())
+        .await
+        .expect("enqueue");
+    state
+        .notification_outbox
+        .mark_sent(&item.id, sent_at)
+        .await
+        .expect("mark sent");
+
+    let app = router(state);
+    let response = app
+        .oneshot(request(
+            "GET",
+            "/api/v1/dashboard/summary",
+            Some(USER_TOKEN),
+            None,
+        ))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+
+    assert_eq!(body["market"]["tracked_symbols"], 2);
+    assert_eq!(body["market"]["total_candles"], 2);
+    assert_eq!(body["market"]["last_candle_at"], json!(newer_candle_at));
+    assert_eq!(body["market"]["status"], "ok");
+
+    assert_eq!(body["research"]["total_events"], 2);
+    assert_eq!(body["research"]["events_24h"], 1);
+    assert_eq!(body["research"]["last_event_at"], json!(recent_event_at));
+    assert_eq!(body["research"]["status"], "ok");
+
+    assert_eq!(body["news"]["total_articles"], 2);
+    assert_eq!(body["news"]["articles_24h"], 1);
+    assert_eq!(body["news"]["last_article_at"], json!(now));
+    assert_eq!(body["news"]["status"], "ok");
+
+    assert_eq!(body["ai"]["queued_jobs"], 1);
+    assert_eq!(body["ai"]["total_briefings"], 2);
+    assert_eq!(body["ai"]["last_briefing_at"], json!(latest_briefing_at));
+    assert_eq!(body["ai"]["status"], "ok");
+
+    assert_eq!(body["notifications"]["sent"], 1);
+    assert_eq!(body["notifications"]["last_sent_at"], json!(sent_at));
+    assert_eq!(body["notifications"]["status"], "ok");
+}
+
+#[tokio::test]
+async fn dashboard_summary_empty_database_reports_zero_and_empty_status() {
+    let app = router(state());
+    let response = app
+        .oneshot(request(
+            "GET",
+            "/api/v1/dashboard/summary",
+            Some(USER_TOKEN),
+            None,
+        ))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+
+    assert_eq!(body["market"]["tracked_symbols"], 0);
+    assert_eq!(body["market"]["total_candles"], 0);
+    assert!(body["market"]["last_candle_at"].is_null());
+    assert_eq!(body["research"]["total_events"], 0);
+    assert_eq!(body["research"]["events_24h"], 0);
+    assert_eq!(body["news"]["total_articles"], 0);
+    assert_eq!(body["ai"]["total_briefings"], 0);
+    assert_eq!(body["notifications"]["sent"], 0);
+    assert!(body["notifications"]["last_sent_at"].is_null());
+    for section in [
+        "services",
+        "market",
+        "research",
+        "news",
+        "ai",
+        "notifications",
+    ] {
+        assert_eq!(body[section]["status"], "empty", "section {section}");
+        assert!(body[section]["error_code"].is_null(), "section {section}");
+    }
+}

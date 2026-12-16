@@ -35,8 +35,8 @@ pub use backup::{
     BackupArchiveDto, BackupPayloadDto, RestoreBackupRequestDto, RestoreBackupResultDto,
 };
 pub use dashboard::{
-    AiSummaryDto, DashboardSummaryDto, MarketSummaryDto, NewsSummaryDto, NotificationsSummaryDto,
-    ResearchSummaryDto, ServicesSummaryDto,
+    AiSummaryDto, DashboardSectionStatus, DashboardSummaryDto, MarketSummaryDto, NewsSummaryDto,
+    NotificationsSummaryDto, ResearchSummaryDto, ServicesSummaryDto,
 };
 pub use error::{ApiErrorBody, ApiErrorCode, ApiErrorResponse};
 pub use intelligence::{

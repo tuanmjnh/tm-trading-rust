@@ -93,6 +93,13 @@ impl AiBriefingRepository for MongoAiBriefingRepository {
         };
         Ok(Some(from_document(document)?))
     }
+
+    async fn count(&self, owner_scope: &str) -> Result<usize, RepositoryError> {
+        Ok(self
+            .collection
+            .count_documents(doc! { "ownerScope": owner_scope })
+            .await? as usize)
+    }
 }
 
 pub(crate) fn fields(briefing: &AiBriefing) -> Result<Document, RepositoryError> {

@@ -1071,6 +1071,10 @@ mod tests {
         async fn get(&self, _candle_id: &str) -> Result<Option<Candle>, RepositoryError> {
             Ok(None)
         }
+
+        async fn stats(&self) -> Result<tm_trading_storage::CandleStats, RepositoryError> {
+            Ok(tm_trading_storage::CandleStats::default())
+        }
     }
 
     #[tokio::test]

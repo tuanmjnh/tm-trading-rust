@@ -77,6 +77,14 @@ impl NewsItemRepository for InMemoryNewsItemRepository {
             .map_err(|_| RepositoryError::LockPoisoned)?;
         Ok(stored.get(item_id).cloned())
     }
+
+    async fn count(&self, query: &NewsItemQuery) -> Result<usize, RepositoryError> {
+        let stored = self
+            .items
+            .lock()
+            .map_err(|_| RepositoryError::LockPoisoned)?;
+        Ok(stored.values().filter(|item| query.matches(item)).count())
+    }
 }
 
 #[cfg(test)]

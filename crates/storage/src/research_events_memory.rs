@@ -75,6 +75,14 @@ impl ResearchEventRepository for InMemoryResearchEventRepository {
             .map_err(|_| RepositoryError::LockPoisoned)?;
         Ok(stored.get(event_id).cloned())
     }
+
+    async fn count(&self, query: &crate::ResearchEventQuery) -> Result<usize, RepositoryError> {
+        let stored = self
+            .events
+            .lock()
+            .map_err(|_| RepositoryError::LockPoisoned)?;
+        Ok(stored.values().filter(|event| query.matches(event)).count())
+    }
 }
 
 #[cfg(test)]

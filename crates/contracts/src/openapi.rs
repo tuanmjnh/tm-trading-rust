@@ -15,8 +15,8 @@ use crate::backup::{
     BackupArchiveDto, BackupPayloadDto, RestoreBackupRequestDto, RestoreBackupResultDto,
 };
 use crate::dashboard::{
-    AiSummaryDto, DashboardSummaryDto, MarketSummaryDto, NewsSummaryDto, NotificationsSummaryDto,
-    ResearchSummaryDto, ServicesSummaryDto,
+    AiSummaryDto, DashboardSectionStatus, DashboardSummaryDto, MarketSummaryDto, NewsSummaryDto,
+    NotificationsSummaryDto, ResearchSummaryDto, ServicesSummaryDto,
 };
 use utoipa::OpenApi;
 
@@ -142,6 +142,7 @@ use crate::watchlist::{CreateWatchlistRequest, ReplaceWatchlistSymbolsRequest, W
         NotificationDiagnosticsDto,
         SystemDiagnosticsDto,
         SupportBundleDto,
+        DashboardSectionStatus,
         DashboardSummaryDto,
         ServicesSummaryDto,
         MarketSummaryDto,

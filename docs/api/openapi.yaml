@@ -3127,10 +3127,15 @@ components:
       - completed_jobs
       - failed_jobs
       - total_briefings
+      - status
       properties:
         completed_jobs:
           type: integer
           minimum: 0
+        error_code:
+          type:
+          - string
+          - 'null'
         failed_jobs:
           type: integer
           minimum: 0
@@ -3145,8 +3150,11 @@ components:
         running_jobs:
           type: integer
           minimum: 0
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         total_briefings:
           type: integer
+          description: All-time count of briefings for the authenticated owner scope.
           minimum: 0
     AiTaskRouteDto:
       type: object
@@ -3487,9 +3495,28 @@ components:
           format: double
         warning:
           type: string
+    DashboardSectionStatus:
+      type: string
+      description: |-
+        Truth state of one dashboard section.
+
+        `OK` means every query succeeded and data exists. `EMPTY` means every query
+        succeeded and the dataset is truly empty. `PARTIAL` means at least one query
+        failed while another succeeded. `ERROR` means the section could not be read.
+        `STALE` is reserved for data older than its documented freshness threshold.
+      enum:
+      - ok
+      - partial
+      - empty
+      - stale
+      - error
     DashboardSummaryDto:
       type: object
-      description: High-density aggregated metrics for the Desktop Unified Dashboard.
+      description: |-
+        High-density aggregated metrics for the Desktop Unified Dashboard.
+
+        Every count is a real repository aggregate. `generated_at` records when the
+        API assembled this response and is not a data timestamp.
       required:
       - generated_at
       - services
@@ -3520,6 +3547,14 @@ components:
       enum:
       - RUNNING
       - STOPPED
+    DisabledReasonDto:
+      type: string
+      description: Reason why a worker is disabled in the local registry.
+      enum:
+      - ENVIRONMENT_VARIABLE
+      - MANUAL_OVERRIDE
+      - DEPENDENCY_MISSING
+      - SECURITY_POLICY
     FundingRateDto:
       type: object
       description: Funding rate record for one symbol.
@@ -3857,17 +3892,27 @@ components:
       required:
       - tracked_symbols
       - total_candles
+      - status
       properties:
+        error_code:
+          type:
+          - string
+          - 'null'
         last_candle_at:
           type:
           - string
           - 'null'
           format: date-time
+          description: Open time of the newest stored closed candle.
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         total_candles:
           type: integer
+          description: All-time count of stored closed candles.
           minimum: 0
         tracked_symbols:
           type: integer
+          description: Distinct symbols across the authenticated owner's watchlists.
           minimum: 0
     MarketSymbolDto:
       type: object
@@ -4367,20 +4412,30 @@ components:
       - articles_24h
       - total_sources
       - active_sources
+      - status
       properties:
         active_sources:
           type: integer
           minimum: 0
         articles_24h:
           type: integer
+          description: News items ingested in the last 24 hours.
           minimum: 0
+        error_code:
+          type:
+          - string
+          - 'null'
         last_article_at:
           type:
           - string
           - 'null'
           format: date-time
+          description: Ingestion time of the newest stored news item.
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         total_articles:
           type: integer
+          description: All-time count of stored news items.
           minimum: 0
         total_sources:
           type: integer
@@ -4690,6 +4745,12 @@ components:
         generated_at:
           type: string
           format: date-time
+        last_sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: Outcome time of the newest confirmed delivery (sent or accepted).
         queued:
           type: integer
           minimum: 0
@@ -4727,7 +4788,12 @@ components:
       - sent
       - failed
       - telegram_configured
+      - status
       properties:
+        error_code:
+          type:
+          - string
+          - 'null'
         failed:
           type: integer
           minimum: 0
@@ -4736,12 +4802,15 @@ components:
           - string
           - 'null'
           format: date-time
+          description: Outcome time of the newest confirmed delivery (sent or accepted).
         queued:
           type: integer
           minimum: 0
         sent:
           type: integer
           minimum: 0
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         telegram_configured:
           type: boolean
     ObservedStateDto:
@@ -4760,6 +4829,7 @@ components:
       - start
       - stop
       - restart
+      - clear_retry_block
     OperationResponse:
       type: object
       required:
@@ -5011,6 +5081,13 @@ components:
           type: string
         verdict:
           type: string
+    RegistrationStatusDto:
+      type: string
+      description: Registration status of a worker in the local registry.
+      enum:
+      - REGISTERED
+      - DISABLED
+      - UNKNOWN
     ReplaceWatchlistSymbolsRequest:
       type: object
       required:
@@ -5184,17 +5261,26 @@ components:
       required:
       - total_events
       - events_24h
+      - status
       properties:
+        error_code:
+          type:
+          - string
+          - 'null'
         events_24h:
           type: integer
+          description: Research events detected in the last 24 hours.
           minimum: 0
         last_event_at:
           type:
           - string
           - 'null'
           format: date-time
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         total_events:
           type: integer
+          description: All-time count of research events for the authenticated owner scope.
           minimum: 0
     RestoreBackupRequestDto:
       type: object
@@ -5305,6 +5391,7 @@ components:
       - desired_state
       - observed_state
       - readiness
+      - registration_status
       - restart_count
       - retry_blocked
       - updated_at
@@ -5313,6 +5400,10 @@ components:
           type: string
         desired_state:
           $ref: '#/components/schemas/DesiredStateDto'
+        disabled_reason:
+          oneOf:
+          - $ref: '#/components/schemas/DisabledReasonDto'
+          - type: 'null'
         last_exit_code:
           type:
           - integer
@@ -5331,6 +5422,8 @@ components:
           - 'null'
         readiness:
           $ref: '#/components/schemas/ReadinessDto'
+        registration_status:
+          $ref: '#/components/schemas/RegistrationStatusDto'
         restart_count:
           type: integer
           format: int32
@@ -5353,10 +5446,15 @@ components:
       - degraded
       - failed
       - stopped
+      - status
       properties:
         degraded:
           type: integer
           minimum: 0
+        error_code:
+          type:
+          - string
+          - 'null'
         failed:
           type: integer
           minimum: 0
@@ -5366,11 +5464,14 @@ components:
         running:
           type: integer
           minimum: 0
+        status:
+          $ref: '#/components/schemas/DashboardSectionStatus'
         stopped:
           type: integer
           minimum: 0
         total:
           type: integer
+          description: Business worker snapshots reported by the Agent (diagnostic sample-worker excluded).
           minimum: 0
     StorageDiagnosticsDto:
       type: object

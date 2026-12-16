@@ -38,7 +38,9 @@ mod watchlists_memory;
 
 pub use ai_briefings::{AiBriefingQuery, AiBriefingRepository, DEFAULT_AI_BRIEFING_LIMIT};
 pub use ai_briefings_memory::InMemoryAiBriefingRepository;
-pub use ai_jobs::{AiJobQuery, AiJobRepository, CreateAiJobOutcome, DEFAULT_AI_JOB_LIMIT};
+pub use ai_jobs::{
+    AiJobQuery, AiJobRepository, AiJobStatusCounts, CreateAiJobOutcome, DEFAULT_AI_JOB_LIMIT,
+};
 pub use ai_jobs_memory::InMemoryAiJobRepository;
 pub use ai_models::AiModelRepository;
 pub use ai_models_memory::InMemoryAiModelRepository;
@@ -76,12 +78,12 @@ pub use notifications_memory::{
 };
 pub use providers_memory::InMemoryProviderInstanceRepository;
 pub use repository::{
-    AiProviderProfileRepository, CandleRepository, CandleUpsertOutcome, CreateOperationOutcome,
-    DEFAULT_NEWS_CLUSTER_LIMIT, DEFAULT_NEWS_ITEM_LIMIT, NewsClusterQuery, NewsClusterRepository,
-    NewsItemQuery, NewsItemRepository, NewsItemUpsertOutcome, NewsSourceRepository,
-    OperationRepository, ProviderInstanceRepository, RepositoryError, ResearchEventQuery,
-    ResearchEventRepository, ResearchEventUpsertOutcome, ServiceSnapshotRepository,
-    WatchlistRepository,
+    AiProviderProfileRepository, CandleRepository, CandleStats, CandleUpsertOutcome,
+    CreateOperationOutcome, DEFAULT_NEWS_CLUSTER_LIMIT, DEFAULT_NEWS_ITEM_LIMIT, NewsClusterQuery,
+    NewsClusterRepository, NewsItemQuery, NewsItemRepository, NewsItemUpsertOutcome,
+    NewsSourceRepository, OperationRepository, ProviderInstanceRepository, RepositoryError,
+    ResearchEventQuery, ResearchEventRepository, ResearchEventUpsertOutcome,
+    ServiceSnapshotRepository, WatchlistRepository,
 };
 pub use research_events_memory::InMemoryResearchEventRepository;
 pub use watchlists_memory::InMemoryWatchlistRepository;

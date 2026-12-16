@@ -363,6 +363,7 @@ impl NotificationOutboxRepository for MongoNotificationOutboxRepository {
         let mut accepted = 0;
         let mut failed = 0;
         let mut dead = 0;
+        let mut last_sent_at: Option<DateTime<Utc>> = None;
 
         while let Some(doc) = cursor.try_next().await? {
             let item = doc_to_outbox(&doc)?;
@@ -371,8 +372,17 @@ impl NotificationOutboxRepository for MongoNotificationOutboxRepository {
             }
             match item.state {
                 NotificationState::Queued => queued += 1,
-                NotificationState::Sent => sent += 1,
-                NotificationState::Accepted => accepted += 1,
+                NotificationState::Sent | NotificationState::Accepted => {
+                    if item.state == NotificationState::Sent {
+                        sent += 1;
+                    } else {
+                        accepted += 1;
+                    }
+                    let delivered_at = item.outcome_at.unwrap_or(item.updated_at);
+                    last_sent_at = Some(
+                        last_sent_at.map_or(delivered_at, |current| current.max(delivered_at)),
+                    );
+                }
                 NotificationState::Failed => failed += 1,
             }
         }
@@ -383,6 +393,7 @@ impl NotificationOutboxRepository for MongoNotificationOutboxRepository {
             accepted,
             failed,
             dead,
+            last_sent_at,
             generated_at: now,
         })
     }

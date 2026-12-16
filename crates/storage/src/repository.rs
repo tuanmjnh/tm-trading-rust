@@ -172,6 +172,17 @@ pub trait ResearchEventRepository: Send + Sync {
     -> Result<Vec<ResearchEvent>, RepositoryError>;
 
     async fn get(&self, event_id: &str) -> Result<Option<ResearchEvent>, RepositoryError>;
+
+    /// Counts events matching the filter. `query.limit` is ignored.
+    async fn count(&self, query: &ResearchEventQuery) -> Result<usize, RepositoryError>;
+}
+
+/// Aggregate of stored closed candles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CandleStats {
+    pub total: usize,
+    /// Open time (Unix milliseconds) of the newest stored closed candle.
+    pub last_open_time_ms: Option<i64>,
 }
 
 /// Durable store for closed candles, matching the `candles` contract in
@@ -192,6 +203,9 @@ pub trait CandleRepository: Send + Sync {
     ) -> Result<Vec<Candle>, RepositoryError>;
 
     async fn get(&self, candle_id: &str) -> Result<Option<Candle>, RepositoryError>;
+
+    /// All-time count and newest open time of stored closed candles.
+    async fn stats(&self) -> Result<CandleStats, RepositoryError>;
 }
 
 /// Owner-scoped store for named symbol lists, matching the `watchlists` contract in
@@ -328,6 +342,9 @@ pub trait NewsItemRepository: Send + Sync {
     async fn list(&self, query: &NewsItemQuery) -> Result<Vec<NewsItem>, RepositoryError>;
 
     async fn get(&self, item_id: &str) -> Result<Option<NewsItem>, RepositoryError>;
+
+    /// Counts items matching the filter. `query.limit` is ignored.
+    async fn count(&self, query: &NewsItemQuery) -> Result<usize, RepositoryError>;
 }
 
 /// Filter of a news cluster read.

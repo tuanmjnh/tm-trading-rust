@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use tm_trading_domain::Candle;
 
-use crate::{CandleRepository, CandleUpsertOutcome, RepositoryError};
+use crate::{CandleRepository, CandleStats, CandleUpsertOutcome, RepositoryError};
 
 #[derive(Default)]
 pub struct InMemoryCandleRepository {
@@ -69,6 +69,18 @@ impl CandleRepository for InMemoryCandleRepository {
             .lock()
             .map_err(|_| RepositoryError::LockPoisoned)?;
         Ok(stored.get(candle_id).cloned())
+    }
+
+    async fn stats(&self) -> Result<CandleStats, RepositoryError> {
+        let stored = self
+            .candles
+            .lock()
+            .map_err(|_| RepositoryError::LockPoisoned)?;
+        let last_open_time_ms = stored.values().map(Candle::open_time).max();
+        Ok(CandleStats {
+            total: stored.len(),
+            last_open_time_ms,
+        })
     }
 }
 

@@ -39,6 +39,8 @@ pub struct NotificationOutboxSummaryDto {
     pub accepted: usize,
     pub failed: usize,
     pub dead: usize,
+    /// Outcome time of the newest confirmed delivery (sent or accepted).
+    pub last_sent_at: Option<DateTime<Utc>>,
     pub generated_at: DateTime<Utc>,
 }
 

@@ -28,6 +28,17 @@ impl Default for AiJobQuery {
     }
 }
 
+/// All-time job counts per status for one owner scope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AiJobStatusCounts {
+    pub queued: usize,
+    pub claimed: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub expired: usize,
+    pub outcome_unknown: usize,
+}
+
 /// Result of creating a job under an idempotency key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreateAiJobOutcome {
@@ -79,4 +90,7 @@ pub trait AiJobRepository: Send + Sync {
 
     /// Expires queued jobs past their expiry and closes lapsed leases as unknown.
     async fn expire_due(&self, now: DateTime<Utc>) -> Result<usize, RepositoryError>;
+
+    /// All-time status counts for one owner scope, without a list limit.
+    async fn status_counts(&self, owner_scope: &str) -> Result<AiJobStatusCounts, RepositoryError>;
 }

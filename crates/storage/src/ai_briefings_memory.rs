@@ -73,4 +73,15 @@ impl AiBriefingRepository for InMemoryAiBriefingRepository {
             .filter(|briefing| briefing.owner_scope() == owner_scope)
             .cloned())
     }
+
+    async fn count(&self, owner_scope: &str) -> Result<usize, RepositoryError> {
+        let stored = self
+            .briefings
+            .lock()
+            .map_err(|_| RepositoryError::LockPoisoned)?;
+        Ok(stored
+            .values()
+            .filter(|briefing| briefing.owner_scope() == owner_scope)
+            .count())
+    }
 }

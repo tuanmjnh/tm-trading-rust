@@ -138,6 +138,23 @@ impl NewsItemRepository for MongoNewsItemRepository {
             .map(from_document)
             .transpose()
     }
+
+    async fn count(&self, query: &NewsItemQuery) -> Result<usize, RepositoryError> {
+        let mut filter = Document::new();
+        if let Some(source_id) = &query.source_id {
+            filter.insert("sourceId", source_id.clone());
+        }
+        if let Some(market_group) = &query.market_group {
+            filter.insert("marketGroup", market_group.clone());
+        }
+        if let Some(level) = query.level {
+            filter.insert("level", level.as_str());
+        }
+        if let Some(since) = query.since {
+            filter.insert("ingestedAt", doc! { "$gte": timestamp(since) });
+        }
+        Ok(self.collection.count_documents(filter).await? as usize)
+    }
 }
 
 fn fields(item: &NewsItem) -> Document {

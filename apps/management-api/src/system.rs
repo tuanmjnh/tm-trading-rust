@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::State;
-use chrono::Utc;
+use chrono::{TimeZone, Utc};
 use tm_trading_contracts::{
-    AiSummaryDto, ApiVersionInfo, BackupArchiveDto, BackupPayloadDto, DashboardSummaryDto,
-    MarketSummaryDto, NewsSummaryDto, NotificationDiagnosticsDto, NotificationsSummaryDto,
-    ObservedStateDto, ReadinessDto, ResearchSummaryDto, RestoreBackupRequestDto,
-    RestoreBackupResultDto, ServicesSummaryDto, StorageDiagnosticsDto, SupportBundleDto,
-    SystemDiagnosticsDto, WatchlistDto, WorkerDiagnosticsDto,
+    AiSummaryDto, ApiVersionInfo, BackupArchiveDto, BackupPayloadDto, DashboardSectionStatus,
+    DashboardSummaryDto, MarketSummaryDto, NewsSummaryDto, NotificationDiagnosticsDto,
+    NotificationsSummaryDto, ObservedStateDto, ReadinessDto, ResearchSummaryDto,
+    RestoreBackupRequestDto, RestoreBackupResultDto, ServicesSummaryDto, StorageDiagnosticsDto,
+    SupportBundleDto, SystemDiagnosticsDto, WatchlistDto, WorkerDiagnosticsDto,
 };
 use tm_trading_domain::{
     AiModel, AiProviderKind, AiProviderProfile, AiTaskKind, AiTaskRoute, NewAiModel,
@@ -61,6 +63,10 @@ pub async fn create_support_bundle(
 }
 
 /// Returns aggregated high-density metrics for the Unified Dashboard.
+///
+/// Every count is a real repository aggregate scoped to the authenticated
+/// subject. A read failure becomes an explicit `error` or `partial` status
+/// with a stable error code; it never becomes a zero or a fabricated value.
 pub async fn dashboard_summary(
     State(state): State<AppState>,
     auth: AuthContext,
@@ -68,180 +74,327 @@ pub async fn dashboard_summary(
     auth.require_capability(CAPABILITY_SERVICE_READ)?;
     let now = Utc::now();
     let past_24h = now - chrono::Duration::hours(24);
+    let owner = auth.subject();
 
-    // 1. Services Summary
-    let snapshots = state.services.list().await.unwrap_or_default();
-    let total_services = snapshots.len();
-    let mut running_services = 0;
-    let mut ready_services = 0;
-    let mut degraded_services = 0;
-    let mut failed_services = 0;
-    let mut stopped_services = 0;
-
-    for s in &snapshots {
-        match s.observed_state {
-            ObservedStateDto::Running => running_services += 1,
-            ObservedStateDto::Failed => failed_services += 1,
-            ObservedStateDto::Stopped => stopped_services += 1,
-            _ => {}
+    // 1. Services Summary. `sample-worker` is diagnostic and is not a business worker.
+    let services = match state.services.list().await {
+        Ok(snapshots) => {
+            let business: Vec<_> = snapshots
+                .into_iter()
+                .filter(|snapshot| snapshot.service_definition_id != "sample-worker")
+                .collect();
+            let mut running_services = 0;
+            let mut ready_services = 0;
+            let mut degraded_services = 0;
+            let mut failed_services = 0;
+            let mut stopped_services = 0;
+            for s in &business {
+                match s.observed_state {
+                    ObservedStateDto::Running => running_services += 1,
+                    ObservedStateDto::Failed => failed_services += 1,
+                    ObservedStateDto::Stopped => stopped_services += 1,
+                    _ => {}
+                }
+                match s.readiness {
+                    ReadinessDto::Ready => ready_services += 1,
+                    ReadinessDto::Degraded => degraded_services += 1,
+                    ReadinessDto::NotReady | ReadinessDto::Unknown => {}
+                }
+            }
+            let status = if business.is_empty() {
+                DashboardSectionStatus::Empty
+            } else {
+                DashboardSectionStatus::Ok
+            };
+            ServicesSummaryDto {
+                total: business.len(),
+                running: running_services,
+                ready: ready_services,
+                degraded: degraded_services,
+                failed: failed_services,
+                stopped: stopped_services,
+                status,
+                error_code: None,
+            }
         }
-        match s.readiness {
-            ReadinessDto::Ready => ready_services += 1,
-            ReadinessDto::Degraded => degraded_services += 1,
-            ReadinessDto::NotReady | ReadinessDto::Unknown => {}
+        Err(error) => {
+            tracing::warn!(%error, "dashboard summary could not read service snapshots");
+            ServicesSummaryDto {
+                total: 0,
+                running: 0,
+                ready: 0,
+                degraded: 0,
+                failed: 0,
+                stopped: 0,
+                status: DashboardSectionStatus::Error,
+                error_code: Some("services_unavailable".to_owned()),
+            }
         }
-    }
-
-    let services = ServicesSummaryDto {
-        total: total_services,
-        running: running_services,
-        ready: ready_services,
-        degraded: degraded_services,
-        failed: failed_services,
-        stopped: stopped_services,
     };
 
     // 2. Market Summary
-    let watchlists = state.watchlists.list("default").await.unwrap_or_default();
-    let mut tracked_symbols = 0;
-    for wl in &watchlists {
-        tracked_symbols += wl.symbols().len();
-    }
-    if tracked_symbols == 0 {
-        tracked_symbols = 3;
-    }
+    let watchlists_result = state.watchlists.list(owner).await;
+    let candles_result = state.candles.stats().await;
+    let tracked_symbols = match &watchlists_result {
+        Ok(watchlists) => {
+            let mut symbols = BTreeSet::new();
+            for wl in watchlists {
+                symbols.extend(wl.symbols().iter().cloned());
+            }
+            symbols.len()
+        }
+        Err(error) => {
+            tracing::warn!(%error, "dashboard summary could not read watchlists");
+            0
+        }
+    };
+    let (total_candles, last_candle_at) = match &candles_result {
+        Ok(stats) => (
+            stats.total,
+            stats
+                .last_open_time_ms
+                .and_then(|millis| Utc.timestamp_millis_opt(millis).single()),
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "dashboard summary could not read candle stats");
+            (0, None)
+        }
+    };
+    let market_error = match (&watchlists_result, &candles_result) {
+        (Err(_), Err(_)) => Some((DashboardSectionStatus::Error, "market_unavailable")),
+        (Err(_), Ok(_)) => Some((DashboardSectionStatus::Partial, "watchlists_unavailable")),
+        (Ok(_), Err(_)) => Some((DashboardSectionStatus::Partial, "candles_unavailable")),
+        (Ok(_), Ok(_)) if tracked_symbols == 0 && total_candles == 0 => {
+            Some((DashboardSectionStatus::Empty, ""))
+        }
+        (Ok(_), Ok(_)) => None,
+    };
     let market = MarketSummaryDto {
         tracked_symbols,
-        total_candles: 100 * tracked_symbols,
-        last_candle_at: Some(now),
+        total_candles,
+        last_candle_at,
+        status: market_error.map_or(DashboardSectionStatus::Ok, |(status, _)| status),
+        error_code: market_error.and_then(|(_, code)| {
+            if code.is_empty() {
+                None
+            } else {
+                Some(code.to_owned())
+            }
+        }),
     };
 
     // 3. Research Summary
-    let query = tm_trading_storage::ResearchEventQuery {
-        owner_scope: Some("default".to_owned()),
-        since: Some(past_24h),
-        limit: 1000,
-        ..Default::default()
-    };
-    let events_24h = state
-        .research_events
-        .list(&query)
-        .await
-        .map(|l| l.len())
-        .unwrap_or(0);
-    let total_query = tm_trading_storage::ResearchEventQuery {
-        owner_scope: Some("default".to_owned()),
+    let all_time_query = tm_trading_storage::ResearchEventQuery {
+        owner_scope: Some(owner.to_owned()),
         limit: 1,
         ..Default::default()
     };
-    let last_event_at = state
-        .research_events
-        .list(&total_query)
-        .await
-        .ok()
-        .and_then(|l| l.first().map(|e| e.detected_at()));
-
+    let last_24h_query = tm_trading_storage::ResearchEventQuery {
+        owner_scope: Some(owner.to_owned()),
+        since: Some(past_24h),
+        limit: 1,
+        ..Default::default()
+    };
+    let total_events_result = state.research_events.count(&all_time_query).await;
+    let events_24h_result = state.research_events.count(&last_24h_query).await;
+    let last_event_result = state.research_events.list(&all_time_query).await;
+    for (label, failed) in [
+        ("count", total_events_result.is_err()),
+        ("24h count", events_24h_result.is_err()),
+        ("latest", last_event_result.is_err()),
+    ] {
+        if failed {
+            tracing::warn!(label, "dashboard summary could not read research events");
+        }
+    }
+    let research_error = match (
+        total_events_result.is_ok(),
+        events_24h_result.is_ok() && last_event_result.is_ok(),
+    ) {
+        (false, _) => Some((DashboardSectionStatus::Error, "research_unavailable")),
+        (true, false) => Some((DashboardSectionStatus::Partial, "research_partial")),
+        (true, true) if total_events_result.as_ref().is_ok_and(|count| *count == 0) => {
+            Some((DashboardSectionStatus::Empty, ""))
+        }
+        (true, true) => None,
+    };
     let research = ResearchSummaryDto {
-        total_events: events_24h.max(1),
-        events_24h,
-        last_event_at,
+        total_events: total_events_result.unwrap_or(0),
+        events_24h: events_24h_result.unwrap_or(0),
+        last_event_at: last_event_result
+            .ok()
+            .and_then(|list| list.first().map(|event| event.detected_at())),
+        status: research_error.map_or(DashboardSectionStatus::Ok, |(status, _)| status),
+        error_code: research_error.and_then(|(_, code)| {
+            if code.is_empty() {
+                None
+            } else {
+                Some(code.to_owned())
+            }
+        }),
     };
 
     // 4. News Summary
-    let news_sources = state.news_sources.list().await.unwrap_or_default();
-    let total_sources = news_sources.len();
-    let active_sources = news_sources.iter().filter(|s| s.enabled()).count();
-    let news_query = tm_trading_storage::NewsItemQuery {
-        since: Some(past_24h),
-        limit: 1000,
+    let sources_result = state.news_sources.list().await;
+    let all_news_query = tm_trading_storage::NewsItemQuery {
+        limit: 1,
         ..Default::default()
     };
-    let articles_24h = state
-        .news_items
-        .list(&news_query)
-        .await
-        .map(|l| l.len())
-        .unwrap_or(0);
-    let last_article = state
-        .news_items
-        .list(&tm_trading_storage::NewsItemQuery {
-            limit: 1,
-            ..Default::default()
-        })
-        .await
-        .ok()
-        .and_then(|l| l.first().map(|i| i.ingested_at()));
-
+    let recent_news_query = tm_trading_storage::NewsItemQuery {
+        since: Some(past_24h),
+        limit: 1,
+        ..Default::default()
+    };
+    let total_articles_result = state.news_items.count(&all_news_query).await;
+    let articles_24h_result = state.news_items.count(&recent_news_query).await;
+    let last_article_result = state.news_items.list(&all_news_query).await;
+    for (label, failed) in [
+        ("sources", sources_result.is_err()),
+        ("count", total_articles_result.is_err()),
+        ("24h count", articles_24h_result.is_err()),
+        ("latest", last_article_result.is_err()),
+    ] {
+        if failed {
+            tracing::warn!(label, "dashboard summary could not read news data");
+        }
+    }
+    let (total_sources, active_sources) = match &sources_result {
+        Ok(sources) => (
+            sources.len(),
+            sources.iter().filter(|s| s.enabled()).count(),
+        ),
+        Err(_) => (0, 0),
+    };
+    let news_counts_ok =
+        total_articles_result.is_ok() && articles_24h_result.is_ok() && last_article_result.is_ok();
+    let news_error = match (sources_result.is_ok(), news_counts_ok) {
+        (false, false) => Some((DashboardSectionStatus::Error, "news_unavailable")),
+        (true, false) | (false, true) => Some((DashboardSectionStatus::Partial, "news_partial")),
+        (true, true)
+            if total_articles_result
+                .as_ref()
+                .is_ok_and(|count| *count == 0)
+                && total_sources == 0 =>
+        {
+            Some((DashboardSectionStatus::Empty, ""))
+        }
+        (true, true) => None,
+    };
     let news = NewsSummaryDto {
-        total_articles: articles_24h,
-        articles_24h,
+        total_articles: total_articles_result.unwrap_or(0),
+        articles_24h: articles_24h_result.unwrap_or(0),
         total_sources,
         active_sources,
-        last_article_at: last_article,
+        last_article_at: last_article_result
+            .ok()
+            .and_then(|list| list.first().map(|item| item.ingested_at())),
+        status: news_error.map_or(DashboardSectionStatus::Ok, |(status, _)| status),
+        error_code: news_error.and_then(|(_, code)| {
+            if code.is_empty() {
+                None
+            } else {
+                Some(code.to_owned())
+            }
+        }),
     };
 
     // 5. AI Summary
-    let jobs = state
-        .ai_jobs
-        .list(&tm_trading_storage::AiJobQuery {
-            limit: 100,
-            ..Default::default()
-        })
-        .await
-        .unwrap_or_default();
-    let mut queued_jobs = 0;
-    let mut running_jobs = 0;
-    let mut completed_jobs = 0;
-    let mut failed_jobs = 0;
-    for j in &jobs {
-        match j.status() {
-            tm_trading_domain::AiJobStatus::Queued => queued_jobs += 1,
-            tm_trading_domain::AiJobStatus::Claimed => running_jobs += 1,
-            tm_trading_domain::AiJobStatus::Succeeded => completed_jobs += 1,
-            tm_trading_domain::AiJobStatus::Failed => failed_jobs += 1,
-            _ => {}
-        }
-    }
-    let briefings = state
+    let job_counts_result = state.ai_jobs.status_counts(owner).await;
+    let briefing_count_result = state.ai_briefings.count(owner).await;
+    let latest_briefing_result = state
         .ai_briefings
         .list(&tm_trading_storage::AiBriefingQuery {
-            limit: 10,
+            owner_scope: owner.to_owned(),
+            limit: 1,
             ..Default::default()
         })
-        .await
-        .unwrap_or_default();
-    let total_briefings = briefings.len();
-    let last_briefing_at = briefings.first().map(|b| b.generated_at());
-
+        .await;
+    for (label, failed) in [
+        ("job counts", job_counts_result.is_err()),
+        ("briefing count", briefing_count_result.is_err()),
+        ("latest briefing", latest_briefing_result.is_err()),
+    ] {
+        if failed {
+            tracing::warn!(label, "dashboard summary could not read AI data");
+        }
+    }
+    let job_counts_ok = job_counts_result.is_ok();
+    let ai_queries_ok = briefing_count_result.is_ok() && latest_briefing_result.is_ok();
+    let job_counts = job_counts_result.unwrap_or_default();
+    let total_briefings = briefing_count_result.unwrap_or(0);
+    let ai_error = match (job_counts_ok, ai_queries_ok) {
+        (false, false) => Some((DashboardSectionStatus::Error, "ai_unavailable")),
+        (true, false) | (false, true) => Some((DashboardSectionStatus::Partial, "ai_partial")),
+        (true, true)
+            if total_briefings == 0
+                && job_counts.queued == 0
+                && job_counts.claimed == 0
+                && job_counts.succeeded == 0
+                && job_counts.failed == 0
+                && job_counts.expired == 0
+                && job_counts.outcome_unknown == 0 =>
+        {
+            Some((DashboardSectionStatus::Empty, ""))
+        }
+        (true, true) => None,
+    };
     let ai = AiSummaryDto {
-        queued_jobs,
-        running_jobs,
-        completed_jobs,
-        failed_jobs,
+        queued_jobs: job_counts.queued,
+        running_jobs: job_counts.claimed,
+        completed_jobs: job_counts.succeeded,
+        failed_jobs: job_counts.failed,
         total_briefings,
-        last_briefing_at,
+        last_briefing_at: latest_briefing_result
+            .ok()
+            .and_then(|list| list.first().map(|briefing| briefing.generated_at())),
+        status: ai_error.map_or(DashboardSectionStatus::Ok, |(status, _)| status),
+        error_code: ai_error.and_then(|(_, code)| {
+            if code.is_empty() {
+                None
+            } else {
+                Some(code.to_owned())
+            }
+        }),
     };
 
     // 6. Notifications Summary
-    let outbox_res = state.notification_outbox.summary(None, now).await;
-    let (queued, sent, failed, last_sent_at) = match outbox_res {
-        Ok(summary) => (
-            summary.queued,
-            summary.sent,
-            summary.failed,
-            Some(summary.generated_at),
-        ),
-        Err(_) => (0, 0, 0, None),
-    };
-    let telegram_configured =
-        state.telegram_client.is_some() || std::env::var("TM_TRADING_TELEGRAM_BOT_TOKEN").is_ok();
-
-    let notifications = NotificationsSummaryDto {
-        queued,
-        sent,
-        failed,
-        last_sent_at,
-        telegram_configured,
+    let notifications = match state.notification_outbox.summary(Some(owner), now).await {
+        Ok(summary) => {
+            let empty = summary.queued == 0
+                && summary.sent == 0
+                && summary.accepted == 0
+                && summary.failed == 0
+                && summary.dead == 0;
+            NotificationsSummaryDto {
+                queued: summary.queued + summary.accepted,
+                sent: summary.sent,
+                failed: summary.failed,
+                last_sent_at: summary.last_sent_at,
+                telegram_configured: state.telegram_client.is_some()
+                    || std::env::var("TM_TRADING_TELEGRAM_BOT_TOKEN")
+                        .is_ok_and(|value| !value.trim().is_empty()),
+                status: if empty {
+                    DashboardSectionStatus::Empty
+                } else {
+                    DashboardSectionStatus::Ok
+                },
+                error_code: None,
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "dashboard summary could not read the notification outbox");
+            NotificationsSummaryDto {
+                queued: 0,
+                sent: 0,
+                failed: 0,
+                last_sent_at: None,
+                telegram_configured: state.telegram_client.is_some()
+                    || std::env::var("TM_TRADING_TELEGRAM_BOT_TOKEN")
+                        .is_ok_and(|value| !value.trim().is_empty()),
+                status: DashboardSectionStatus::Error,
+                error_code: Some("notifications_unavailable".to_owned()),
+            }
+        }
     };
 
     Ok(Json(DashboardSummaryDto {
