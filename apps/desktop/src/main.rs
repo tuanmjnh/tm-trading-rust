@@ -223,6 +223,9 @@ enum UiAction {
         service_instance_id: String,
         action: OperationActionDto,
     },
+    ClearRetryBlock {
+        service_instance_id: String,
+    },
     Watchlist(WatchlistAction),
     OpenResearchEvent {
         event_id: String,
@@ -370,6 +373,21 @@ fn App() -> Element {
                                     break;
                                 };
                                 let key = new_idempotency_key();
+                                match client.create_operation(&service_instance_id, action, &key).await {
+                                    Ok(created) => {
+                                        command_error.set(None);
+                                        operation.set(Some(created.clone()));
+                                        pending_operation.set(Some(created.operation_id.clone()));
+                                    }
+                                    Err(error) => command_error.set(Some(error.to_string())),
+                                }
+                            }
+                            Some(UiAction::ClearRetryBlock { service_instance_id }) => {
+                                let Some(client) = client.as_ref() else {
+                                    break;
+                                };
+                                let key = new_idempotency_key();
+                                let action = OperationActionDto::ClearRetryBlock;
                                 match client.create_operation(&service_instance_id, action, &key).await {
                                     Ok(created) => {
                                         command_error.set(None);
@@ -1225,6 +1243,12 @@ fn App() -> Element {
                                         {
                                             let inst_id = service.service_instance_id.clone();
                                             let short_name = short_service_name(&service.service_definition_id);
+                                            let status_class = match service.readiness {
+                                                tm_trading_contracts::ReadinessDto::Ready => "status-ready",
+                                                tm_trading_contracts::ReadinessDto::Degraded => "status-degraded",
+                                                tm_trading_contracts::ReadinessDto::NotReady => "status-failed",
+                                                tm_trading_contracts::ReadinessDto::Unknown => "status-degraded",
+                                            };
                                             let dot_class = match (service.observed_state, service.readiness) {
                                                 (
                                                     tm_trading_contracts::ObservedStateDto::Running,
@@ -1244,17 +1268,39 @@ fn App() -> Element {
                                                 service.observed_state.as_str(),
                                                 service.readiness.as_str()
                                             );
+                                            let inst_id_clear = inst_id.clone();
                                             rsx! {
-                                                button {
-                                                    key: "{inst_id}",
-                                                    class: "service-chip",
-                                                    type: "button",
-                                                    title: "{tooltip}",
+                                                div {
+                                                    class: "service-chip-container",
                                                     onclick: move |_| {
                                                         active_overlay.set(ActiveOverlay::ServiceDetailsSlideover(inst_id.clone()));
                                                     },
-                                                    span { class: "{dot_class}" }
-                                                    span { class: "service-chip-name", "{short_name}" }
+                                                    title: "{tooltip}",
+                                                    span {
+                                                        class: "service-chip {status_class}",
+                                                        span { class: "{dot_class}" }
+                                                        span { class: "service-chip-name", "{short_name}" }
+                                                        span { class: "service-chip-status",
+                                                            match service.readiness {
+                                                                tm_trading_contracts::ReadinessDto::Ready => "✓",
+                                                                tm_trading_contracts::ReadinessDto::Degraded => "⚠",
+                                                                tm_trading_contracts::ReadinessDto::NotReady => "✗",
+                                                                tm_trading_contracts::ReadinessDto::Unknown => "?",
+                                                            }
+                                                        }
+                                                    }
+                                                    if service.readiness == tm_trading_contracts::ReadinessDto::NotReady && service.retry_blocked {
+                                                        button {
+                                                            class: "clear-retry-block-btn",
+                                                            onclick: move |ev| {
+                                                                ev.stop_propagation();
+                                                                action_sender.send(UiAction::ClearRetryBlock {
+                                                                    service_instance_id: inst_id_clear.clone()
+                                                                });
+                                                            },
+                                                            "{strings().clear_retry_block}"
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -2042,6 +2088,7 @@ fn ServiceRow(
     let observed_class = format!("pill state-{}", observed.to_lowercase());
     let readiness_class = format!("pill state-{}", readiness.to_lowercase());
     let restart_count = service.restart_count;
+    let service_retry_blocked = service.retry_blocked;
     let definition_id = service.service_definition_id.clone();
     let instance_id = service.service_instance_id.clone();
     let details_id_cell = service.service_instance_id.clone();
@@ -2097,6 +2144,12 @@ fn ServiceRow(
                             disabled: !running,
                         },
                         DropdownItem {
+                            id: "clear_retry_block".to_owned(),
+                            label: strings.clear_retry_block.to_owned(),
+                            class: Some("action-info".to_owned()),
+                            disabled: !service_retry_blocked,
+                        },
+                        DropdownItem {
                             id: "stop".to_owned(),
                             label: strings.stop.to_owned(),
                             class: Some("action-danger".to_owned()),
@@ -2109,6 +2162,7 @@ fn ServiceRow(
                             "start" => on_command.call(OperationActionDto::Start),
                             "stop" => on_command.call(OperationActionDto::Stop),
                             "restart" => on_command.call(OperationActionDto::Restart),
+                            "clear_retry_block" => on_command.call(OperationActionDto::ClearRetryBlock),
                             _ => {}
                         }
                     },

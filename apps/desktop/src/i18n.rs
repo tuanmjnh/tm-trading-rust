@@ -44,6 +44,7 @@ pub struct UiStrings {
     pub start: &'static str,
     pub stop: &'static str,
     pub restart: &'static str,
+    pub clear_retry_block: &'static str,
     pub connected: &'static str,
     pub connecting: &'static str,
     pub disconnected: &'static str,
@@ -475,6 +476,7 @@ impl UiStrings {
             start: "Start",
             stop: "Stop",
             restart: "Restart",
+            clear_retry_block: "Clear retry block",
             connected: "Connected",
             connecting: "Connecting",
             disconnected: "Disconnected",
@@ -898,6 +900,7 @@ impl UiStrings {
             start: "Khởi động",
             stop: "Dừng",
             restart: "Khởi động lại",
+            clear_retry_block: "Xóa block thử lại", // Vietnamese
             connected: "Đã kết nối",
             connecting: "Đang kết nối",
             disconnected: "Mất kết nối",

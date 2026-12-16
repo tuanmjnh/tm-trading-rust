@@ -396,7 +396,10 @@ impl Agent {
                 state.restart_count
             ));
         }
-        if state.next_restart_at.is_some_and(|restart_at| restart_at > Utc::now()) {
+        if state
+            .next_restart_at
+            .is_some_and(|restart_at| restart_at > Utc::now())
+        {
             let restart_at = state.next_restart_at.unwrap();
             return Some(format!(
                 "automatic restart is scheduled for {}",

@@ -1974,6 +1974,65 @@ td.numeric {
   white-space: nowrap;
 }
 
+.status-ready {
+  color: var(--ok);
+}
+
+.status-degraded {
+  color: var(--warn);
+}
+
+.status-failed {
+  color: var(--danger);
+}
+
+.clear-retry-block-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: rgba(53, 194, 177, 0.15);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: 6px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.clear-retry-block-btn:hover {
+  border-color: var(--accent-strong);
+  background: rgba(53, 194, 177, 0.25);
+}
+
+.service-chip-status {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  min-width: 12px;
+  text-align: center;
+}
+
+.service-chip-status.important {
+  background: var(--ok);
+  color: #000;
+}
+
+.service-chip-status.warning {
+  background: var(--warn);
+  color: #000;
+}
+
+.service-chip-status.danger {
+  background: var(--danger);
+  color: #fff;
+}
+
 .funding-liq-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
