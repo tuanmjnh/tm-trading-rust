@@ -68,17 +68,18 @@ foreach ($proc in $owned) {
     Write-Host "  - PID $($proc.ProcessId): $($proc.Name)" -ForegroundColor Gray
 }
 
-# Segregate into roles
-$desktopProcs = $owned | Where-Object { $_.Name -like "*desktop*" }
-$agentProcs   = $owned | Where-Object { $_.Name -like "*agent*" }
-$workerProcs  = $owned | Where-Object { $_.Name -like "*worker*" }
-$apiProcs     = $owned | Where-Object { $_.Name -like "*management-api*" }
-$otherProcs   = $owned | Where-Object {
+# Segregate into roles. Wrap every filter in @() because a single CimInstance has no
+# Count property in Windows PowerShell 5.1, so an unwrapped single match would look empty.
+$desktopProcs = @($owned | Where-Object { $_.Name -like "*desktop*" })
+$agentProcs   = @($owned | Where-Object { $_.Name -like "*agent*" })
+$workerProcs  = @($owned | Where-Object { $_.Name -like "*worker*" })
+$apiProcs     = @($owned | Where-Object { $_.Name -like "*management-api*" })
+$otherProcs   = @($owned | Where-Object {
     $_.Name -notlike "*desktop*" -and
     $_.Name -notlike "*agent*" -and
     $_.Name -notlike "*worker*" -and
     $_.Name -notlike "*management-api*"
-}
+})
 
 # 1. Stop Desktop if running and requested
 if (-not $KeepDesktop -and $desktopProcs.Count -gt 0) {
@@ -108,7 +109,7 @@ if ($agentProcs.Count -gt 0) {
 Write-Host "`n[3/4] Checking worker processes..." -ForegroundColor Yellow
 $workersDrained = $false
 for ($i = 0; $i -lt 10; $i++) {
-    $currentWorkers = Get-TmOwnedProcesses -BinDirectory $binDir | Where-Object { $_.Name -like "*worker*" }
+    $currentWorkers = @(Get-TmOwnedProcesses -BinDirectory $binDir | Where-Object { $_.Name -like "*worker*" })
     if ($currentWorkers.Count -eq 0) {
         $workersDrained = $true
         break
@@ -119,7 +120,7 @@ for ($i = 0; $i -lt 10; $i++) {
 if ($workersDrained) {
     Write-Host "  [PASS] All worker processes exited cleanly." -ForegroundColor Green
 } else {
-    $lingering = Get-TmOwnedProcesses -BinDirectory $binDir | Where-Object { $_.Name -like "*worker*" }
+    $lingering = @(Get-TmOwnedProcesses -BinDirectory $binDir | Where-Object { $_.Name -like "*worker*" })
     Write-Host "  [WARN] $($lingering.Count) worker(s) did not exit within drain window; terminating..." -ForegroundColor Yellow
     foreach ($wp in $lingering) {
         Stop-TmOwnedProcess -ProcessId $wp.ProcessId -Label "Worker $($wp.Name)"

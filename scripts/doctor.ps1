@@ -191,8 +191,9 @@ if ($null -ne $mongoEndpoint -and $mongoEndpoint.Host -ne "") {
 # 5. Host Agent & Worker Fleet
 Write-Host "`n--- [5/6] Host Agent & Workers ---" -ForegroundColor Yellow
 $owned = Get-TmOwnedProcesses -BinDirectory $binDir
-$agentProcs = $owned | Where-Object { $_.Name -like "*agent*" }
-$workerProcs = $owned | Where-Object { $_.Name -like "*worker*" }
+# Wrap in @(): a single CimInstance has no Count property in Windows PowerShell 5.1.
+$agentProcs = @($owned | Where-Object { $_.Name -like "*agent*" })
+$workerProcs = @($owned | Where-Object { $_.Name -like "*worker*" })
 
 if ($agentProcs.Count -gt 0) {
     Write-CheckResult "Host Agent" "PASS" "Running (PID: $($agentProcs.ProcessId -join ', '))"

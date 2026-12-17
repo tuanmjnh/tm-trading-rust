@@ -63,10 +63,11 @@ Write-Host "==========================================================" -Foregro
 # 1. Inspect running processes owned by this installation
 $owned = Get-TmOwnedProcesses -BinDirectory $binDir
 
-$apiProcs     = $owned | Where-Object { $_.Name -like "*management-api*" }
-$agentProcs   = $owned | Where-Object { $_.Name -like "*agent*" }
-$workerProcs  = $owned | Where-Object { $_.Name -like "*worker*" }
-$desktopProcs = $owned | Where-Object { $_.Name -like "*desktop*" }
+# Wrap in @(): a single CimInstance has no Count property in Windows PowerShell 5.1.
+$apiProcs     = @($owned | Where-Object { $_.Name -like "*management-api*" })
+$agentProcs   = @($owned | Where-Object { $_.Name -like "*agent*" })
+$workerProcs  = @($owned | Where-Object { $_.Name -like "*worker*" })
+$desktopProcs = @($owned | Where-Object { $_.Name -like "*desktop*" })
 
 Write-Host "`n--- [Process Summary] ---" -ForegroundColor Yellow
 $procTable = @(
