@@ -51,11 +51,17 @@ service failed to start at launch; continuing service_id="<worker>" error=worker
 
 ## 3. Step-by-Step Diagnostic Runbook
 
+Run the read-only preflight first; it reports source-of-value, missing secrets by name, port availability, API health, MongoDB, Agent state and worker inventory without changing anything:
+
+```powershell
+.\scripts\doctor.ps1 -Detailed
+```
+
 ### Step 1: Check Management API Health
 ```powershell
-curl.exe http://127.0.0.1:8787/health
+curl.exe http://127.0.0.1:8787/api/v1/health
 ```
-Expected: `200 OK` with JSON `{ "status": "ok" }`.
+Expected: `200 OK` with a JSON readiness payload; use `GET /api/v1/health/liveness` to check process liveness only.
 
 ### Step 2: Query Live Services Snapshot
 ```powershell

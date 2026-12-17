@@ -1079,15 +1079,15 @@ Do not change all layers at once. Use this order:
 | 2. `fix(config): unify env names and runtime config loading` | Canonical `.env.example`, robust loader, consistent variable names, `dev.ps1` | Config unit/script tests pass; no user config overwritten |
 | 3. `fix(agent): preserve state and expose service inventory` | Remove automatic state deletion; add registry inventory and blocked reason status | Agent lifecycle tests pass; persisted STOPPED/retry state preserved — **Status: COMPLETED (2026-12-13)** |
 | 4. `fix(launcher): start and stop Windows stack reliably` | Canonical package entry, API HTTP readiness, Agent heartbeat wait, Desktop launch, graceful stop/status | Windows smoke test passes |
-| 5. `fix(dashboard): remove synthetic summary metrics` | Real aggregate/count/timestamps, owner scope, error/partial status | Summary API tests prove metric correctness |
+| 5. `fix(dashboard): remove synthetic summary metrics` | Real aggregate/count/timestamps, owner scope, error/partial status | Summary API tests prove metric correctness — **Status: COMPLETED (2026-12-16)** (`db437ae`, `e60a45b`) |
 | 6. `feat(doctor): add local runtime preflight diagnostics` | `doctor.ps1`, service inventory and logs | Doctor tests and actual local diagnostic run pass |
-| 7. `refactor(desktop): consume truthful dashboard summary` | Use aggregate summary for KPIs; bounded tiered polling | Desktop tests/manual smoke show correct metrics and freshness |
-| 8. `feat(desktop): complete watchlist and signal center panels` | Full watchlist and research event list on main page | UX acceptance passes |
-| 9. `feat(desktop): surface news and AI briefing lists` | Full visible lists, detail overlays | UX/data provenance checks pass |
+| 7. `refactor(desktop): consume truthful dashboard summary` | Use aggregate summary for KPIs; bounded tiered polling | Desktop tests/manual smoke show correct metrics and freshness — **Status: COMPLETED (2026-12-16)** (`e60a45b`) |
+| 8. `feat(desktop): complete watchlist and signal center panels` | Full watchlist and research event list on main page | UX acceptance passes — **Status: COMPLETED (2026-12-16)** (`e60a45b`) |
+| 9. `feat(desktop): surface news and AI briefing lists` | Full visible lists, detail overlays | UX/data provenance checks pass — **Status: COMPLETED (2026-12-16)** (`e60a45b`) |
 | 10. `refactor(desktop): unify control center overlays` | One Control Center Slideover and contextual dropdown/modal actions | Overlay/keyboard/dirty-form tests pass |
-| 11. `fix(ai,notifications): verify provider and telegram workflows` | E2E AI and Telegram states | Tests pass or external dependencies marked BLOCKED |
-| 12. `fix(security): remediate dependency audit` | Fix cookie advisory and classify transitive warnings | RustSec/secret scan result documented; no silent suppression |
-| 13. `docs: align operations and deployment guides with runtime` | All docs/env reference updated | Docs/source consistency checks pass |
+| 11. `fix(ai,notifications): verify provider and telegram workflows` | E2E AI and Telegram states | Tests pass or external dependencies marked BLOCKED — **Status: COMPLETED (2026-12-16)** (`f5f83e2`); live provider and Telegram delivery smoke tests remain BLOCKED without real credentials |
+| 12. `fix(security): remediate dependency audit` | Fix cookie advisory and classify transitive warnings | RustSec/secret scan result documented; no silent suppression — **Status: COMPLETED (2026-12-16)** (`6d18f21`); local `cargo audit` re-run NOT RUN because `cargo-audit` is not installed |
+| 13. `docs: align operations and deployment guides with runtime` | All docs/env reference updated | Docs/source consistency checks pass — **Status: COMPLETED (2026-12-16)**; `scripts/check-env-reference.ps1` added and passed |
 | 14. `test(release): add Windows package smoke verification` | Package archive tests/CI/manual run | Local Windows MVP Ready gate reached or explicit blockers reported |
 
 The agent can split a commit further if reviewability improves. Do not bundle P0 launcher changes with Dashboard redesign.

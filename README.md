@@ -6,9 +6,17 @@ The authoritative product and architecture specification is [`docs/TM-TRADING-RU
 
 ## Current status
 
-The implemented platform now includes the Axum Management API, typed API client, Dioxus Desktop Control Center, Market Overview/Market Pulse panels and Signal Center with a research-event detail Slideover, independent Host Agent, opt-in Market, Research, News, and AI workers, MongoDB-backed durable operations, provider configuration, owner-scoped watchlists and research-event reads, the deterministic TA/indicator/VSA research engine, the legacy-compatible news source registry and news item store, the RSS/Atom feed adapter with the opt-in News Worker, the owner-scoped news read API, the Desktop News & Events panel with its story detail Slideover, the AI provider/model/task-route registries, evidence-bound AI briefing storage and owner-scoped reads, the durable owner-scoped AI job queue, and the Desktop AI Briefing panel with its research-event request action and detail Slideover.
+The implemented platform now includes the Axum Management API, typed API client, Dioxus Desktop one-page Dashboard, Market Overview/Market Pulse panels, visible Watchlist, Signal Center, News & Events, and AI Briefing tables with detail Slideovers and EN/VI localization, independent Host Agent, opt-in Market, Research, News, AI, and Notification workers, MongoDB-backed durable operations, provider configuration, owner-scoped watchlists and research-event reads, the deterministic TA/indicator/VSA research engine, the legacy-compatible news source registry and news item store, the RSS/Atom feed adapter with the opt-in News Worker, the AI provider/model/task-route registries with honest model-discovery (`UNSUPPORTED`) and quota (`UNKNOWN`) capability states, evidence-bound AI briefing storage and owner-scoped reads, the durable owner-scoped AI job queue, and the Notification Center panel backed by the durable outbox and audit logs.
 
-Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, Microsoft Edge WebView2 runtime checks, configuration backup/restore with SHA-256 integrity verification, automated release packager (`scripts/package.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
+The P0-P5 stabilization work added canonical `.env` loading, a deterministic `scripts/dev.ps1`, one canonical Windows package flow, `scripts/doctor.ps1`, the `clear_retry_block` operator action, repository-backed Dashboard Summary aggregates with per-section `ok/empty/partial/stale/error` status, the unified single-page dashboard layout, the `cookie` 0.18.4 security update, and the dependency audit record. Implemented code is not the same as runtime-verified behavior: see [`docs/audits/dependency-audit-2026-12-16.md`](docs/audits/dependency-audit-2026-12-16.md) and the final P7 report for what was actually executed versus blocked by missing credentials or external services.
+
+## Quick start
+
+1. Copy `.env.example` to `.env` and set local MongoDB and local tokens (never commit secrets).
+2. Run `.\scripts\doctor.ps1` for a read-only preflight.
+3. Run `.\scripts\dev.ps1` for development, or build the release package with `.\scripts\package.ps1`, extract it, configure `.env`, and double-click `start-all-services.cmd`. Use `stop-all-services.cmd` and `status-services.cmd` for the packaged lifecycle.
+
+Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Model discovery and quota endpoints are not implemented by any adapter, so provider profiles report `model_discovery = UNSUPPORTED` and `quota_state = UNKNOWN`. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, Microsoft Edge WebView2 runtime checks, configuration backup/restore with SHA-256 integrity verification, automated release packager (`scripts/package.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
 
 ## Product boundary
 
@@ -169,6 +177,12 @@ No command is considered passed unless it was executed and its result observed. 
 - [`docs/migration/module-mapping.md`](docs/migration/module-mapping.md) — source-to-target mapping
 - [`docs/migration/data-contract-map.md`](docs/migration/data-contract-map.md) — MongoDB and event contract map
 - [`docs/migration/tm-hub-integration-map.md`](docs/migration/tm-hub-integration-map.md) — TM Hub integration contract
+- [`docs/desktop/unified-dashboard.md`](docs/desktop/unified-dashboard.md) — single-page Dashboard layout, data meanings and overlay rules
+- [`docs/configuration/overview.md`](docs/configuration/overview.md) — configuration precedence, ownership and environment forwarding
+- [`docs/configuration/environment-variables.md`](docs/configuration/environment-variables.md) — exhaustive variable reference
+- [`docs/configuration/local-windows-setup.md`](docs/configuration/local-windows-setup.md) — local Windows setup, startup, doctor and troubleshooting
+- [`docs/operations/service-startup-troubleshooting.md`](docs/operations/service-startup-troubleshooting.md) — diagnosis tree for API, MongoDB, Agent, workers, AI and Telegram
+- [`docs/audits/dependency-audit-2026-12-16.md`](docs/audits/dependency-audit-2026-12-16.md) — RustSec advisory remediation and transitive warning review
 - [`docs/api/openapi.yaml`](docs/api/openapi.yaml) — generated API contract snapshot
 
 ## Development rules

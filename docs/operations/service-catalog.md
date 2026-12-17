@@ -1,6 +1,6 @@
 # Service Catalog
 
-> Status: Phase 2 sample-worker runtime implemented on 2026-11-18; Phase 5 market-worker runtime implemented on 2026-11-20; Phase 6 research-worker runtime implemented on 2026-11-20; Phase 7 news-worker runtime implemented on 2026-11-20; Phase 7 ai-worker runtime implemented on 2026-11-22; Phase 8 notification-worker runtime implemented on 2026-11-23; Phase 9 desktop release hardening completed on 2026-11-23; Phase 10 advanced research methods implemented on 2026-11-23; Phase 11 market intelligence & Binance futures implemented on 2026-11-23; Phase 12 alert rule engine & webhook receiver implemented on 2026-11-23; Phase 14 portfolio tracker analytics implemented on 2026-11-23<br>
+> Status: Phase 2 sample-worker runtime implemented on 2026-11-18; Phase 5 market-worker runtime implemented on 2026-11-20; Phase 6 research-worker runtime implemented on 2026-11-20; Phase 7 news-worker runtime implemented on 2026-11-20; Phase 7 ai-worker runtime implemented on 2026-11-22; Phase 8 notification-worker runtime implemented on 2026-11-23; Phase 9 desktop release hardening completed on 2026-11-23; Phase 10 advanced research methods implemented on 2026-11-23; Phase 11 market intelligence & Binance futures implemented on 2026-11-23; Phase 12 alert rule engine & webhook receiver implemented on 2026-11-23; Phase 14 portfolio tracker analytics implemented on 2026-11-23; P0-P5 stabilization implemented on 2026-12-16<br>
 > Authority: [`docs/TM-TRADING-RUST-MASTER-ROADMAP.md`](../TM-TRADING-RUST-MASTER-ROADMAP.md)
 
 ## `sample-worker`
@@ -40,7 +40,7 @@ Missing required evidence is `NOT_READY`, never an implicit success. A skipped c
 
 An unexpected exit is `FAILED` and schedules an exponential restart with jitter. The default budget is five restart attempts, with a maximum backoff of 60 seconds. The restart count and pending schedule survive an Agent restart, so reconciliation does not reset the budget.
 
-Protocol/schema, instance-identity, PID, executable-path, and executable-version failures are deterministic rejection causes. The Agent quarantines those workers as `FAILED`, blocks automatic retry, and persists the block in the local checkpoint. A deterministic failure must not be retried until the worker or its configuration is corrected; the local Agent API exposes an explicit retry-block clear for that operator action, but the Management API does not expose it yet.
+Protocol/schema, instance-identity, PID, executable-path, and executable-version failures are deterministic rejection causes. The Agent quarantines those workers as `FAILED`, blocks automatic retry, and persists the block in the local checkpoint. A deterministic failure must not be retried until the worker or its configuration is corrected; the operator can clear the block with the explicit `clear_retry_block` operation action exposed by the Management API and the Desktop service dropdown, which preserves the prior failure evidence.
 
 ### Ownership and local state
 
@@ -56,7 +56,7 @@ The `worker.v2` handshake must match the spawned PID, canonical executable path,
 
 - The sample worker performs no market, research, news, AI, notification, or storage work.
 - Its regular cycle is a deterministic readiness signal only.
-- The Agent runtime is not yet connected to the Management API, durable operation repository, or service-snapshot persistence.
+- The Agent runtime connects to the Management API when launched with `--api-url`, heartbeats its service snapshots, claims durable operations addressed to its own Agent identity, and reports their real outcome. Durable operations and service snapshots are stored in MongoDB when `TM_TRADING_STORE=mongodb`.
 - Unix runtime shutdown and abrupt-loss descendant-containment drills require a Linux execution environment.
 
 ## `market-worker`
@@ -173,7 +173,7 @@ Every symbol is read and validated before any event is written, so one invalid s
 
 ### Current limitations
 
-- Only the VSA/Wyckoff method is ported; additional deterministic research methods remain incremental work.
+- The registry contains `vsa`, `price-action`, `trend`, `wonderwhales`, and `sweep` methods; additional deterministic research methods and parity tuning remain incremental work.
 - The owner scope is installation configuration; multi-tenant identity binding to TM Hub is not yet available.
 - Unix runtime shutdown and descendant-containment drills remain unverified.
 
@@ -228,7 +228,7 @@ Sources are considered only when their declared `pollIntervalSec` has elapsed si
 
 - RSS/Atom/RDF only; no source-specific API adapters and no news clustering yet.
 - Items are stored with default `level = med` and `dir = flat`; deterministic scoring and event classification remain subsequent work.
-- Items are not yet served by a Management API read model or the Desktop News & Events panel.
+- Items are served by the owner-scoped Management API news read model and the Desktop News & Events panel with a story detail Slideover.
 - Unix runtime shutdown and descendant-containment drills remain unverified.
 
 ## `ai-worker`
