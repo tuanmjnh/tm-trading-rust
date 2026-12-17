@@ -31,3 +31,6 @@ Thumbs.db
 
 # Generated API/client artifacts that are not committed yet
 /docs/api/openapi.yaml.tmp
+
+# Stray shell-redirect output files that kept a literal %TEMP% in the name
+*%TEMP%*
