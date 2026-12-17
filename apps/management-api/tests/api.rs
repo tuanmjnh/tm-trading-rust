@@ -91,6 +91,47 @@ fn snapshot(instance_id: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn shutdown_endpoint_requires_user_control_and_notifies_the_server() {
+    let state = state();
+    let notify = Arc::clone(&state.shutdown_notify);
+    let app = router(state);
+
+    let anonymous = app
+        .clone()
+        .oneshot(request("POST", "/api/v1/system/shutdown", None, None))
+        .await
+        .expect("response");
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let agent = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/v1/system/shutdown",
+            Some(AGENT_TOKEN),
+            None,
+        ))
+        .await
+        .expect("response");
+    assert_eq!(agent.status(), StatusCode::FORBIDDEN);
+
+    let accepted = app
+        .oneshot(request(
+            "POST",
+            "/api/v1/system/shutdown",
+            Some(USER_TOKEN),
+            None,
+        ))
+        .await
+        .expect("response");
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    assert_eq!(json_body(accepted).await["status"], "shutdown_requested");
+    tokio::time::timeout(std::time::Duration::from_secs(1), notify.notified())
+        .await
+        .expect("shutdown notification must be delivered");
+}
+
+#[tokio::test]
 async fn user_endpoints_require_a_user_credential() {
     let app = router(state());
 

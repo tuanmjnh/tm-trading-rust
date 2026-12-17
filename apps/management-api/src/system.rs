@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use chrono::{TimeZone, Utc};
 use tm_trading_contracts::{
     AiSummaryDto, ApiVersionInfo, BackupArchiveDto, BackupPayloadDto, DashboardSectionStatus,
@@ -22,6 +23,19 @@ use crate::ai_task_routes::to_dto as route_to_dto;
 use crate::auth::{AuthContext, CAPABILITY_SERVICE_CONTROL, CAPABILITY_SERVICE_READ};
 use crate::error::ApiError;
 use crate::state::AppState;
+
+/// Requests a graceful Management API shutdown through the local control channel.
+pub async fn request_shutdown(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    auth.require_capability(CAPABILITY_SERVICE_CONTROL)?;
+    state.shutdown_notify.notify_one();
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({"status": "shutdown_requested"})),
+    ))
+}
 
 /// Returns a secret-redacted system diagnostics report.
 pub async fn system_diagnostics(

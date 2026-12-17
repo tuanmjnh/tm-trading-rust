@@ -1,4 +1,5 @@
 mod api;
+mod control;
 mod state;
 
 use std::collections::{HashMap, HashSet};
@@ -214,6 +215,7 @@ pub struct Agent {
     shutdown_tx: watch::Sender<()>,
     shutdown_rx: watch::Receiver<()>,
     shutdown_listener: Option<tokio::task::JoinHandle<()>>,
+    control_channel: Option<control::ControlChannel>,
     _lock: fs::File,
 }
 
@@ -271,6 +273,7 @@ impl Agent {
             shutdown_tx,
             shutdown_rx,
             shutdown_listener: None,
+            control_channel: None,
             _lock: lock,
         };
         let persisted = state::load(
@@ -319,6 +322,20 @@ impl Agent {
                 let _ = shutdown_tx.send(());
             }
         }));
+    }
+
+    pub fn spawn_control_channel(&mut self) -> Result<(), AgentError> {
+        if self.control_channel.is_some() {
+            return Ok(());
+        }
+        let channel = control::ControlChannel::start(
+            &self.state_dir,
+            &self.agent_id,
+            self.shutdown_tx.clone(),
+        )
+        .map_err(AgentError::StateIo)?;
+        self.control_channel = Some(channel);
+        Ok(())
     }
 
     pub async fn shutdown(&mut self, reason: &str) -> Result<(), AgentError> {
@@ -1017,6 +1034,7 @@ impl Drop for Agent {
         if let Some(listener) = self.shutdown_listener.take() {
             listener.abort();
         }
+        drop(self.control_channel.take());
     }
 }
 

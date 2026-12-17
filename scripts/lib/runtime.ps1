@@ -150,14 +150,18 @@ function Start-TmOwnedProcess {
     return Start-Process @params
 }
 
-# Asks the process to close on its own. On Windows that means taskkill without /F, which
-# sends the close request the API and Agent handle as a graceful shutdown. Force is used
-# only after the wait expires, and is reported.
+# Asks the process to close on its own. For the Agent and API the caller supplies the
+# loopback control endpoint, so hidden-console processes receive a real graceful shutdown
+# request instead of an ineffective window-close message. Other GUI processes receive
+# taskkill without /F. Force is used only after the wait expires, and is reported.
 function Stop-TmOwnedProcess {
     param(
         [pscustomobject]$Process,
         [int]$ProcessId = 0,
-        [string]$Label = "process"
+        [string]$Label = "process",
+        [string]$ShutdownUrl = "",
+        [string]$ShutdownToken = "",
+        [int]$GracefulTimeoutSeconds = 30
     )
     $targetId = $ProcessId
     if ($Process) {
@@ -167,6 +171,29 @@ function Stop-TmOwnedProcess {
     if (-not (Get-Process -Id $targetId -ErrorAction SilentlyContinue)) { return }
 
     Write-Host "[INFO] Stopping $Label (PID $targetId)"
+    if (-not [string]::IsNullOrWhiteSpace($ShutdownUrl)) {
+        $headers = @{}
+        if (-not [string]::IsNullOrWhiteSpace($ShutdownToken)) {
+            $headers["Authorization"] = "Bearer $ShutdownToken"
+        }
+        $response = Get-TmHttpRequest -Url $ShutdownUrl -Method "Post" -Headers $headers
+        if ($response.StatusCode -eq 202) {
+            Write-Host "[INFO] Sent graceful shutdown request to $Label (PID $targetId)."
+            $attempts = [Math]::Max(1, $GracefulTimeoutSeconds * 2)
+            for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+                if (-not (Get-Process -Id $targetId -ErrorAction SilentlyContinue)) {
+                    Write-Host "[PASS] $Label (PID $targetId) exited gracefully."
+                    return
+                }
+                Start-Sleep -Milliseconds 500
+            }
+            Write-Host "[WARN] $Label (PID $targetId) did not exit within $GracefulTimeoutSeconds s after the graceful request; forcing termination."
+            Stop-Process -Id $targetId -Force -ErrorAction SilentlyContinue
+            return
+        }
+        Write-Host "[WARN] Graceful shutdown request for $Label (PID $targetId) failed (HTTP $($response.StatusCode)); trying the process close request."
+    }
+
     # taskkill writes to stderr when it cannot stop a child, which Windows PowerShell 5.1
     # turns into a terminating NativeCommandError under $ErrorActionPreference = "Stop".
     # Run it through cmd with the redirect inside cmd so stderr never reaches PowerShell,

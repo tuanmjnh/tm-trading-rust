@@ -69,11 +69,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     state.default_telegram_chat_id = source.get("TM_TRADING_TELEGRAM_CHAT_ID");
+    let shutdown_notify = Arc::clone(&state.shutdown_notify);
     let app = router(state);
     let listener = TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "management api listening");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(shutdown_notify))
         .await?;
     Ok(())
 }
@@ -176,12 +177,13 @@ fn required_env(source: &CombinedSource, name: &str) -> Result<String, Box<dyn s
     Ok(value)
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(shutdown_notify: Arc<tokio::sync::Notify>) {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
             .expect("failed to install Ctrl+C handler");
     };
+    let control = shutdown_notify.notified();
 
     #[cfg(unix)]
     {
@@ -194,11 +196,15 @@ async fn shutdown_signal() {
         tokio::select! {
             () = ctrl_c => {},
             () = terminate => {},
+            () = control => {},
         }
     }
 
     #[cfg(not(unix))]
     {
-        ctrl_c.await;
+        tokio::select! {
+            () = ctrl_c => {},
+            () = control => {},
+        }
     }
 }

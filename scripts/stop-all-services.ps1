@@ -35,6 +35,9 @@ if (Test-Path (Join-Path $scriptDir "lib\runtime.ps1")) {
 . (Join-Path $scriptsDir "lib\load-env.ps1")
 . (Join-Path $scriptsDir "lib\runtime.ps1")
 
+# Load configuration so the stop path can authenticate to the local shutdown channels.
+$null = Import-TmEnv -BaseDirectory $rootDir -Quiet
+
 # Locate binary directory
 if (Test-Path (Join-Path $rootDir "bin\tm-trading-management-api.exe")) {
     $binDir = Join-Path $rootDir "bin"
@@ -48,6 +51,21 @@ if (Test-Path (Join-Path $rootDir "bin\tm-trading-management-api.exe")) {
 
 $dataDir = Join-Path $rootDir "data"
 $pidFile = Join-Path $dataDir "pids.json"
+$agentDirs = Get-TmAgentDirectories -WorkerDirectory "" -StateDirectory "" `
+    -DefaultWorkerDirectory $binDir -DefaultStateDirectory (Join-Path $dataDir "agent")
+$agentControlPath = Join-Path $agentDirs.State "agent-control.json"
+$localApiToken = Get-TmEnvValue -Name "TM_TRADING_LOCAL_API_TOKEN" -Default ""
+$apiUrl = (Get-TmEnvValue -Name "TM_TRADING_API_URL" -Default "http://127.0.0.1:8787").TrimEnd('/')
+if (Test-Path -LiteralPath $pidFile) {
+    try {
+        $recorded = Get-Content -LiteralPath $pidFile -Raw | ConvertFrom-Json
+        if (-not [string]::IsNullOrWhiteSpace([string]$recorded.api_url)) {
+            $apiUrl = ([string]$recorded.api_url).TrimEnd('/')
+        }
+    } catch {
+        Write-Host "[WARN] Could not read $pidFile; using TM_TRADING_API_URL." -ForegroundColor Yellow
+    }
+}
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "  Stopping TM Trading Services (Installation: $binDir)" -ForegroundColor Cyan
@@ -94,12 +112,29 @@ if (-not $KeepDesktop -and $desktopProcs.Count -gt 0) {
     Write-Host "`n[1/4] Desktop Control Center is not running." -ForegroundColor Gray
 }
 
-# 2. Stop Host Agent (triggers worker IPC drain)
+# 2. Stop Host Agent (triggers worker IPC drain through its loopback control channel)
 if ($agentProcs.Count -gt 0) {
     Write-Host "`n[2/4] Signaling Host Agent to stop and drain workers..." -ForegroundColor Yellow
+    $agentControl = $null
+    if (Test-Path -LiteralPath $agentControlPath) {
+        try {
+            $agentControl = Get-Content -LiteralPath $agentControlPath -Raw | ConvertFrom-Json
+        } catch {
+            Write-Host "  [WARN] Agent control file is unreadable; using the process close request." -ForegroundColor Yellow
+        }
+    }
     foreach ($ap in $agentProcs) {
         Write-Host "  Stopping Host Agent PID $($ap.ProcessId)..."
-        Stop-TmOwnedProcess -ProcessId $ap.ProcessId -Label "Host Agent"
+        $shutdownUrl = ""
+        $shutdownToken = ""
+        if ($null -ne $agentControl -and [int]$agentControl.pid -eq [int]$ap.ProcessId) {
+            $shutdownUrl = ([string]$agentControl.url).TrimEnd('/') + "/shutdown"
+            $shutdownToken = [string]$agentControl.token
+        } else {
+            Write-Host "  [WARN] Agent control endpoint was not found for PID $($ap.ProcessId); using the process close request." -ForegroundColor Yellow
+        }
+        Stop-TmOwnedProcess -ProcessId $ap.ProcessId -Label "Host Agent" `
+            -ShutdownUrl $shutdownUrl -ShutdownToken $shutdownToken -GracefulTimeoutSeconds 30
     }
 } else {
     Write-Host "`n[2/4] Host Agent is not running." -ForegroundColor Gray
@@ -132,12 +167,19 @@ foreach ($op in $otherProcs) {
     Stop-TmOwnedProcess -ProcessId $op.ProcessId -Label $op.Name
 }
 
-# 4. Stop Management API
+# 4. Stop Management API through its authenticated loopback shutdown endpoint
 if ($apiProcs.Count -gt 0) {
     Write-Host "`n[4/4] Stopping Management API..." -ForegroundColor Yellow
+    $apiShutdownUrl = ""
+    if ([string]::IsNullOrWhiteSpace($localApiToken)) {
+        Write-Host "  [WARN] TM_TRADING_LOCAL_API_TOKEN is not set; using the process close request." -ForegroundColor Yellow
+    } else {
+        $apiShutdownUrl = "$apiUrl/api/v1/system/shutdown"
+    }
     foreach ($ap in $apiProcs) {
         Write-Host "  Stopping Management API PID $($ap.ProcessId)..."
-        Stop-TmOwnedProcess -ProcessId $ap.ProcessId -Label "Management API"
+        Stop-TmOwnedProcess -ProcessId $ap.ProcessId -Label "Management API" `
+            -ShutdownUrl $apiShutdownUrl -ShutdownToken $localApiToken -GracefulTimeoutSeconds 15
     }
 } else {
     Write-Host "`n[4/4] Management API is not running." -ForegroundColor Gray

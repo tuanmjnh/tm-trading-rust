@@ -54,6 +54,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     agent.set_config_source(source);
     agent.spawn_shutdown_listener();
+    agent.spawn_control_channel()?;
     if let Some(crash_after_ms) = cli.crash_after_ms {
         agent.enable_crash_drill(crash_after_ms);
     }

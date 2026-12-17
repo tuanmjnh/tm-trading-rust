@@ -110,6 +110,8 @@ The worker is spawned detached from the Agent console on Windows, so a console c
 
 Agent shutdown preserves the worker's desired `RUNNING` state, pending restart backoff, and restart budget. The next Agent launch reconciles that desired state. Only an explicit service stop persists desired `STOPPED` and cancels a pending automatic restart.
 
+For background launches, the Agent also binds an ephemeral loopback control endpoint and writes its URL and per-process token to `<state_dir>/agent-control.json`. `stop-all-services.ps1` posts to that endpoint to request the same drain path, so it can stop a hidden-console Agent without waiting for a console close event or force-killing it. The Management API has a matching authenticated endpoint, `POST /api/v1/system/shutdown`, which requires `trading.service.control` and triggers the server's graceful shutdown. The stop script calls the Agent endpoint first, confirms workers exited, and only then calls the API endpoint. Both endpoints return HTTP 202 and never print their bearer tokens.
+
 ## Run the Desktop Control Center
 
 The Desktop app is a view over the Management API. It needs the API running and a user bearer token; it never talks to the Agent or MongoDB. A release build is a Windows GUI binary, so launching it opens only the window, with no console attached; debug builds keep the console for startup logs.

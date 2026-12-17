@@ -5,13 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+axum.workspace = true
 chrono.workspace = true
 process-wrap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 uuid.workspace = true
 url.workspace = true

@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/system/support-bundle",
             post(system::create_support_bundle),
         )
+        .route("/api/v1/system/shutdown", post(system::request_shutdown))
         .route("/api/v1/system/backup/export", post(system::export_backup))
         .route("/api/v1/system/backup/verify", post(system::verify_backup))
         .route(

@@ -99,6 +99,7 @@ pub struct AppState {
     pub database_name: Option<String>,
     pub auth: AuthConfig,
     pub intelligence_cache: IntelligenceCache,
+    pub shutdown_notify: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -133,6 +134,7 @@ impl AppState {
             database_name: None,
             auth,
             intelligence_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
