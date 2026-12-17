@@ -70,7 +70,7 @@ folder were deleted afterwards.
 | `stop-all-services.cmd` order | PASS — Desktop stopped first, then Host Agent, worker processes exited, then Management API; 0 `tm-trading-*` processes remained |
 | Agent checkpoint preserved | PASS — `data/agent/agent-state.json` remained after stop with schema 1, agent `local-agent`, 6 services `desired=RUNNING`, `observed=RUNNING`, `readiness=READY`, `restartCount=0`, `retryBlocked=false`; restart brought all 6 services back `READY` |
 | MongoDB data preserved | PASS — candle and news collections survived stop/restart and continued growing |
-| Graceful Agent/API shutdown signal | FAIL (limitation) — `Stop-TmOwnedProcess` reports `did not close on its own; forcing termination` for the hidden-console Agent and API because Windows `taskkill` without `/F` does not deliver a close event to them; workers and API still stopped in the required order and the checkpoint stayed intact |
+| Graceful Agent/API shutdown signal | PASS in follow-up run — the original run fell back to forced termination for hidden-console Agent/API; after adding the loopback control channels, `stop-all-services.cmd` reported both `exited gracefully` (see the follow-up run below) |
 
 ### Defect found and fixed during the smoke test
 
@@ -80,6 +80,33 @@ single `CimInstance` has no `Count` property, so `Where-Object` role filters tha
 one process looked empty. `scripts/stop-all-services.ps1`, `scripts/status-services.ps1` and
 `scripts/doctor.ps1` now wrap those filter results in `@(...)`. The archive was rebuilt and
 the full smoke sequence above was repeated successfully.
+
+### Graceful stop verification after the control-channel fix
+
+The Agent now publishes an ephemeral loopback shutdown endpoint in
+`data/agent/agent-control.json` with a per-process bearer token, and the Management API
+exposes authenticated `POST /api/v1/system/shutdown` requiring
+`trading.service.control`. `stop-all-services.ps1` requests Agent shutdown through the
+Agent endpoint, waits for the Agent to drain workers, confirms workers exited, and only then
+requests API shutdown through the API endpoint.
+
+Run on 2026-12-17 against rebuilt package
+`dist/tm-trading-windows-x64-v0.1.0.zip` (SHA-256
+`C06F498466CCBE562C0C5C188D5998729737416E29AFE958DD25DF965A91647A`), extracted to
+`%TEMP%\tm-stop-test\release`, with disposable MongoDB `tm-trading-smoke3` on
+`127.0.0.1:27018`. The temporary folder and disposable MongoDB were removed afterwards.
+
+| Check | Result |
+|---|---|
+| `start-all-services.cmd` | PASS — preflight passed, API HTTP 200, 6 of 6 services `RUNNING`/`READY`, Desktop launched |
+| `stop-all-services.cmd` order | PASS — Desktop stopped first (forced fallback after 10 s, unchanged), Host Agent exited gracefully via control channel, workers exited cleanly before API stop, then Management API exited gracefully via `POST /api/v1/system/shutdown`; 0 `tm-trading-*` processes remained |
+| Agent checkpoint preserved | PASS — `data/agent/agent-state.json` schema 1, agent `local-agent`, 6 services `desired=RUNNING`, `observed=STOPPED`, `readiness=NOT_READY`, `lastExitCode=0`, `restartCount=0`, `retryBlocked=false`; `agent-control.json` removed on clean exit |
+| MongoDB data preserved | PASS — 48 candles and 25 news items remained in `tm-trading-smoke3` after stop |
+
+Targeted checks: `cargo test -p tm-trading-management-api --test api shutdown_endpoint_requires_user_control_and_notifies_the_server` PASS;
+`cargo test -p tm-trading-agent --lib` PASS (38 tests);
+`cargo clippy -p tm-trading-agent -p tm-trading-management-api --all-targets -- -D warnings` PASS;
+PowerShell syntax parse of `runtime.ps1` and `stop-all-services.ps1` PASS.
 
 ## Dependency and secret checks
 
@@ -96,11 +123,11 @@ the full smoke sequence above was repeated successfully.
 | Live AI provider requests | BLOCKED | No real provider API key supplied; adapter tests use mock servers and a missing-key resolver test. |
 | Live Telegram delivery | BLOCKED | No real bot token or chat id supplied; Telegram client tests use a local mock server. |
 | MongoDB integration tests | NOT RUN | `TM_TRADING_TEST_MONGODB_URI` is unset; a disposable database or replica set is required. The smoke test used a disposable MongoDB replica set but did not run the Rust integration test suite against it. |
-| Full packaged runtime smoke | PASS with limitation | Executed on 2026-12-17; see the runtime smoke table above. Graceful close signaling for hidden-console Agent/API falls back to forced termination. |
+| Full packaged runtime smoke | PASS with limitation | Executed on 2026-12-17; see the runtime smoke tables above. Agent and API now exit gracefully through loopback control channels; the Desktop window-close request still falls back to forced termination after 10 s. |
 | RustSec advisory re-scan | NOT RUN | `cargo-audit` not installed locally. |
 
 The release gate is therefore **not** declared Local Windows MVP Ready: runtime smoke, health,
-worker readiness, Desktop independence, checkpoint preservation and MongoDB data persistence
-passed, but the Agent/API graceful-stop signal still falls back to forced termination, `cargo
-audit` has not been re-run, and live AI provider/Telegram checks remain blocked without
-credentials.
+worker readiness, Desktop independence, graceful Agent/API stop, checkpoint preservation and
+MongoDB data persistence passed, but `cargo audit` has not been re-run, MongoDB integration
+tests were not run, live AI provider/Telegram checks remain blocked without credentials, and
+the Desktop window-close request still falls back to forced termination after 10 s.
