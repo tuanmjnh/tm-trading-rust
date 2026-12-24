@@ -1,5 +1,7 @@
 # Module Mapping
 
+> **Update (2026-12-22):** The desktop target is now native GPUI 0.3 via `gpui-kit` 1.1.0 (`apps/desktop/src/app.rs`, `components/`, `layout/`, `services/`), not Dioxus. Dioxus references below are retained from the original migration mapping.
+>
 > Audit date: 2026-11-17`<br>
 > Source: `D:\Applications\tm-trading`<br>
 > Target: `D:\Applications\tm-trading-rust`

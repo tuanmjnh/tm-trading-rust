@@ -234,6 +234,7 @@ if ($missingBinaries.Count -gt 0) {
 }
 
 $logDirectory = Initialize-TmLogDirectory (Join-Path $RepoRoot "target\logs")
+$desktopRoot = Join-Path $RepoRoot "apps\desktop"
 
 $apiExe = Join-Path $debugDir "tm-trading-management-api.exe"
 $agentExe = Join-Path $debugDir "tm-trading-agent.exe"
@@ -243,6 +244,49 @@ $apiProcess = $null
 $agentProcess = $null
 $desktopProcess = $null
 $apiAlreadyRunning = $false
+
+# The Agent and the API are hidden-console processes, so a window-close request never
+# reaches them. Both expose a loopback shutdown endpoint; graceful shutdown asks that
+# endpoint first, and Stop-TmOwnedProcess forces only when the wait expires.
+function Get-TmAgentShutdownParameters {
+    param([int]$ProcessId)
+    $result = @{ ShutdownUrl = ""; ShutdownToken = "" }
+    $stateDirectory = $env:TM_AGENT_STATE_DIR
+    if ([string]::IsNullOrWhiteSpace($stateDirectory)) { return $result }
+    $controlPath = Join-Path $stateDirectory "agent-control.json"
+    if (-not (Test-Path -LiteralPath $controlPath)) { return $result }
+    try {
+        $control = Get-Content -LiteralPath $controlPath -Raw | ConvertFrom-Json
+    } catch {
+        Write-Host "[WARN] The Agent control file is unreadable; using the process close request."
+        return $result
+    }
+    if ([int]$control.pid -ne $ProcessId) { return $result }
+    $result.ShutdownUrl = ([string]$control.url).TrimEnd('/') + "/shutdown"
+    $result.ShutdownToken = [string]$control.token
+    return $result
+}
+
+function Stop-TmDevAgent {
+    param($Process)
+    if (-not $Process) { return }
+    $parameters = Get-TmAgentShutdownParameters -ProcessId ([int]$Process.Id)
+    Stop-TmOwnedProcess -Process $Process -Label "Host Agent" `
+        -ShutdownUrl $parameters.ShutdownUrl -ShutdownToken $parameters.ShutdownToken `
+        -GracefulTimeoutSeconds 30
+}
+
+function Stop-TmDevApi {
+    param($Process)
+    if (-not $Process) { return }
+    $token = Get-TmEnvValue -Name "TM_TRADING_LOCAL_API_TOKEN"
+    $shutdownUrl = ""
+    if (-not [string]::IsNullOrWhiteSpace($token)) {
+        $shutdownUrl = "$ApiUrl/api/v1/system/shutdown"
+    }
+    Stop-TmOwnedProcess -Process $Process -Label "management API" `
+        -ShutdownUrl $shutdownUrl -ShutdownToken $token -GracefulTimeoutSeconds 15
+}
 
 try {
     if ($WithBackend) {
@@ -320,9 +364,9 @@ try {
             }
             Write-Host "[INFO] Agent log: $agentLogPath"
             if (-not $AllowDegradedStart) {
-                Stop-TmOwnedProcess -Process $agentProcess -Label "Host Agent"
+                Stop-TmDevAgent -Process $agentProcess
                 $agentProcess = $null
-                Stop-TmOwnedProcess -Process $apiProcess -Label "management API"
+                Stop-TmDevApi -Process $apiProcess
                 $apiProcess = $null
                 Write-Host "[INFO] Pass -AllowDegradedStart to launch the Desktop anyway."
                 exit $ExitError
@@ -335,19 +379,8 @@ try {
 
     Write-Host "[INFO] Starting the Desktop (locale '$(Get-TmEnvValue -Name 'TM_TRADING_LOCALE' -Default 'en')')"
     if ($Watch) {
-        $desktopRoot = Join-Path $RepoRoot "apps\desktop"
-        $dx = Get-Command dx -ErrorAction SilentlyContinue
         $cargoWatch = Get-Command cargo-watch -ErrorAction SilentlyContinue
-        if ($dx) {
-            Write-Host "[INFO] Watching with 'dx serve --platform desktop'"
-            $desktopProcess = Start-Process -FilePath $dx.Source `
-                -WorkingDirectory $desktopRoot `
-                -PassThru `
-                -ArgumentList @("serve", "--platform", "desktop")
-            while (Get-Process -Id $desktopProcess.Id -ErrorAction SilentlyContinue) {
-                Start-Sleep -Seconds 1
-            }
-        } elseif ($cargoWatch) {
+        if ($cargoWatch) {
             Write-Host "[INFO] Watching with 'cargo watch -x run -p tm-trading-desktop'"
             # Started as a tracked process so cleanup can stop the watcher and the
             # Desktop it launches; a foreground call would leave them running.
@@ -361,14 +394,14 @@ try {
                 Start-Sleep -Seconds 1
             }
         } else {
-            Write-Host "[INFO] Neither dx nor cargo-watch is installed; using the built-in file watcher."
+            Write-Host "[INFO] cargo-watch is not installed; using the built-in file watcher."
             Write-Host "[INFO] Desktop log: $(Join-Path $logDirectory 'desktop.err.log')"
             $desktopProcess = Start-TmOwnedProcess -FilePath $desktopExe `
                 -WorkingDirectory $RepoRoot `
                 -LogDirectory $logDirectory `
                 -LogName "desktop"
             $watcher = New-Object System.IO.FileSystemWatcher((Join-Path $desktopRoot "src"), "*.*")
-            $watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWriteTime
+            $watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWrite
             $watcher.EnableRaisingEvents = $true
             try {
                 while ($true) {
@@ -412,11 +445,11 @@ try {
     if ($agentProcess) {
         # The Agent drains its workers through the worker control channel when it
         # closes on its own, so stop the Agent before the API.
-        Stop-TmOwnedProcess -Process $agentProcess -Label "Host Agent"
+        Stop-TmDevAgent -Process $agentProcess
         Write-Host ("[INFO] Worker exit state: {0}\agent-state.json or {1}" -f $env:TM_AGENT_STATE_DIR, (Join-Path $logDirectory "agent.err.log"))
     }
     if ($apiProcess) {
-        Stop-TmOwnedProcess -Process $apiProcess -Label "management API"
+        Stop-TmDevApi -Process $apiProcess
     }
     if ($apiAlreadyRunning) {
         Write-Host "[INFO] Left the pre-existing management API running."

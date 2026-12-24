@@ -1,5 +1,7 @@
 # Dependency Audit — 2026-12-16
 
+> **Historical note (2026-12-22):** This audit records the lockfile before the desktop migrated from Dioxus/WebView2 to native GPUI 0.3 via `gpui-kit` 1.1.0. The Dioxus/wry/WebView2 dependency paths listed below are no longer part of the workspace.
+
 Scope: workspace lockfile at `Cargo.lock` after upgrading `cookie` for
 `RUSTSEC-2026-0594`. The previous CI audit (`2026-12-07`) reported one advisory,
 five unmaintained-dependency warnings and two unsoundness warnings.

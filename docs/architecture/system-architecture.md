@@ -1,12 +1,12 @@
 # Current System Architecture
 
-> Status: Phase 1 foundation, Phase 2 local Agent/sample-worker runtime, Phase 3 local Management API, Phase 4 Dioxus Desktop shell, Phase 5 market data, watchlists, provider configuration, the opt-in Market Worker, the closed-candle API read model, and the Market Overview/Market Pulse panels are implemented. Phase 6 has the deterministic TA/indicator/VSA engine, the research event contract and store, the owner-scoped research event API, the opt-in Research Worker runtime, and the Desktop Signal Center with its research-event detail Slideover. Phase 7's core scope has the legacy-compatible News source registry, the legacy-compatible News item contract with memory/MongoDB repositories, the RSS/Atom/RDF provider crate, the opt-in News Worker, the owner-scoped news read API, the Desktop News & Events panel with its story detail Slideover, the AI provider profile registry with its bounded OpenAI-compatible, Anthropic Messages, and Gemini `generateContent` health/generation adapters, the AI model registry, the AI task-routing registry, the Desktop AI Provider Center, the evidence-bound AI briefing contract/store/API/UI, the durable owner-scoped AI job request source, the opt-in supervised AI Worker that publishes briefings, and the Desktop research-event briefing request action. Phase 8 implements the complete multichannel notification system: domain channels/priorities/states/models, pure backoff logic, memory and MongoDB outbox and audit log repositories, the secret-redacting Telegram client crate, the supervised Notification Worker with atomic lease claiming, the Management API notification outbox and audit endpoints with capability gates, and the Desktop Notification Center panel. Phase 9 desktop release hardening is complete with secret-redacted system diagnostics, support bundle creation, WebView2 runtime verification, SHA-256 backup/restore tooling, and universal multi-platform packaging scripts for Windows, Linux, and macOS. P0-P5 stabilization adds a canonical `.env` loader and deterministic launchers, explicit retry-block clear, repository-backed Dashboard Summary aggregates with per-section status, visible Dashboard tables, provider capability honesty, and the `cookie` 0.18.4 security update.<br>
-> Last updated: 2026-12-16<br>
+> Status: Phase 1 foundation, Phase 2 local Agent/sample-worker runtime, Phase 3 local Management API, Phase 4 GPUI Desktop shell, Phase 5 market data, watchlists, provider configuration, the opt-in Market Worker, the closed-candle API read model, and the Market Overview/Market Pulse panels are implemented. Phase 6 has the deterministic TA/indicator/VSA engine, the research event contract and store, the owner-scoped research event API, the opt-in Research Worker runtime, and the Desktop Signal Center with its research-event detail Slideover. Phase 7's core scope has the legacy-compatible News source registry, the legacy-compatible News item contract with memory/MongoDB repositories, the RSS/Atom/RDF provider crate, the opt-in News Worker, the owner-scoped news read API, the Desktop News & Events panel with its story detail Slideover, the AI provider profile registry with its bounded OpenAI-compatible, Anthropic Messages, and Gemini `generateContent` health/generation adapters, the AI model registry, the AI task-routing registry, the Desktop AI Provider Center, the evidence-bound AI briefing contract/store/API/UI, the durable owner-scoped AI job request source, the opt-in supervised AI Worker that publishes briefings, and the Desktop research-event briefing request action. Phase 8 implements the complete multichannel notification system: domain channels/priorities/states/models, pure backoff logic, memory and MongoDB outbox and audit log repositories, the secret-redacting Telegram client crate, the supervised Notification Worker with atomic lease claiming, the Management API notification outbox and audit endpoints with capability gates, and the Desktop Notification Center panel. Phase 9 desktop release hardening is complete with secret-redacted system diagnostics, support bundle creation, native GPUI rendering without a web view, SHA-256 backup/restore tooling, and universal multi-platform packaging scripts for Windows, Linux, and macOS. P0-P5 stabilization adds a canonical `.env` loader and deterministic launchers, explicit retry-block clear, repository-backed Dashboard Summary aggregates with per-section status, visible Dashboard tables, provider capability honesty, and the `cookie` 0.18.4 security update.<br>
+> Last updated: 2026-12-22<br>
 > Authority: [`docs/TM-TRADING-RUST-MASTER-ROADMAP.md`](../TM-TRADING-RUST-MASTER-ROADMAP.md)
 
 ## 1. Current scope
 
-The repository currently contains the shared Rust foundation, an independent local Host Agent with one sample worker, a loopback Management API, and a Dioxus Desktop Control Center that drives that API.
+The repository currently contains the shared Rust foundation, an independent local Host Agent with one sample worker, a loopback Management API, and a native GPUI Desktop Control Center that drives that API.
 
 Implemented:
 
@@ -27,7 +27,7 @@ Implemented:
 - a durable `service_instances` read model replaced per Agent heartbeat, so the Desktop keeps showing the last reported state across an API restart;
 - an Agent command channel that heartbeats per-Agent service snapshots and executes claimed operations;
 - a typed `api-client` crate that depends only on the versioned public contracts;
-- a Dioxus Desktop Control Center with live service state, Start/Stop/Restart operations with in-flight status, connection state, an owner-scoped watchlist editor, Market Overview, Market Pulse, Signal Center, News & Events, AI Briefing, and AI Provider Center panels, research-event, news-story, and AI-briefing detail Slideovers with their provenance, an owner-scoped research-event AI briefing request action with queued and terminal job feedback, and EN/VI localization;
+- a native GPUI 0.3 Desktop Control Center built with `gpui-kit` 1.1.0 and no web view: sidebar navigation (Overview, Market, Signals, News, AI Briefings, AI Providers, Notifications, Diagnostics, Watchlists, Settings), a Bento Overview dashboard with Market Pulse, Service Fleet, and Watchlist summary, light/dark/system themes, style and accent presets, opacity-safe overlays, confirmation dialogs for state-changing actions, research-event/news-story/AI-briefing detail Slideovers with provenance, an owner-scoped watchlist editor, an owner-scoped research-event AI briefing request action with queued and terminal job feedback, and EN/VI localization;
 - a provider catalog and provider instance configuration with bounded, read-only health probes;
 - an opt-in Market Worker that collects closed public bars from one provider definition, records the provider health it observed, and writes each multi-candle batch in one majority-write-concern transaction when the deployment can commit one;
 - a dual-writer guard: the Market Worker refuses to start unless `TM_TRADING_MARKET_SOURCE_OF_TRUTH` is explicitly enabled, exiting with code `78` before any provider or candle access;
@@ -134,12 +134,12 @@ Dependency rules:
 - `apps/management-api` is the local Axum Management API. It binds to loopback only, is a command producer and read-model provider, never spawns a process, and never runs a continuous worker loop. User endpoints require a bearer credential that carries exact `trading.*` capabilities; Agent endpoints require the separate per-installation Agent credential and may only act as the Agent named in the request. Operations are durable and idempotent, and are claimed with an expiring lease and fencing token.
 - `apps/agent` additionally opens an outbound command channel to the Management API: it heartbeats its service read model, claims commands addressed to its own Agent identity, executes them against its own worker registry, and reports the real outcome. The Agent never accepts an executable path or command line from the API.
 - `crates/api-client` is the only client-side HTTP boundary. It depends on `contracts` alone and exposes health, service listing, operation creation/polling, watchlists, provider instances, market read models, research events, news items with their source registry, AI provider profiles/models/routes, owner-scoped AI briefings, and AI job requests.
-- `apps/desktop` is a thin Dioxus view over `api-client`. It connects only to the Management API, never to MongoDB or a worker, and holds no credentials beyond the user bearer token. Every user-facing string comes from `apps/desktop/src/i18n.rs`.
+- `apps/desktop` is a thin GPUI view over `api-client`, built with `gpui-kit` 1.1.0 and GPUI 0.3. It connects only to the Management API, never to MongoDB or a worker, and holds no credentials beyond the user bearer token. Every user-facing string comes from `apps/desktop/src/i18n.rs`. `app.rs` owns state, the polling worker, confirm dialogs, and overlays; `components/` wraps gpui-kit controls and local Bento/theme primitives (`theme`, `overlay`, `dialog`, `slideover`, `input`, `select`, `checkbox`, `titlebar`, `widgets`); `layout/` holds the sidebar and status bar; `services/` holds settings, storage paths, window state, and trusted-key helpers.
 - Executable processes remain thin composition roots around these crates.
 
-### Desktop WebView2 data directory
+### Desktop data directory
 
-The Desktop app stores its WebView2 profile under `<exe_dir>/data/desktop`, overridable with `TM_TRADING_DESKTOP_DATA_DIR`. This mirrors the Agent's `<worker_dir>/data/agent` convention and keeps the profile beside the executable rather than in a per-user temporary directory. On the development host a profile outside the workspace caused `msedgewebview2.exe` to abort with `0x80000003` before the window could paint; the pinned in-workspace path is the verified configuration. Desktop exit never touches Agent or worker processes.
+The Desktop app writes its startup report under `<exe_dir>/data/desktop/startup.log`, overridable with `TM_TRADING_DESKTOP_DATA_DIR`. This mirrors the Agent's `<worker_dir>/data/agent` convention and keeps runtime state beside the executable. Desktop preferences (theme mode, visual style, accent, language, sidebar mode, API URL fallback, window placement) live in `settings.json` under the OS app-config directory through `directories`; `TM_TRADING_LOCALE`, `TM_TRADING_API_URL`, and `TM_TRADING_MARKET_SYMBOLS` from the process environment or `.env` take precedence at startup. Desktop exit never touches Agent or worker processes.
 
 ## 3. Contracts and versioning
 
@@ -224,7 +224,7 @@ Current defaults and variables:
 | `TM_TRADING_LOCAL_API_SUBJECT` | `local-operator` | Subject recorded on locally authenticated operations |
 | `TM_TRADING_AGENT_ID` | `local-agent` | Agent identity the API expects on Agent endpoints |
 | `TM_TRADING_API_URL` | unset | Management API base URL used by the Agent and Desktop client |
-| `TM_TRADING_DESKTOP_DATA_DIR` | `<exe_dir>/data/desktop` | WebView2 profile directory for the Desktop app |
+| `TM_TRADING_DESKTOP_DATA_DIR` | `<exe_dir>/data/desktop` | Directory for the Desktop `startup.log` report |
 | `TM_TRADING_MARKET_WORKER_ENABLED` | unset | `1` registers the Market Worker with the Agent |
 | `TM_TRADING_MARKET_SYMBOLS` | unset | Comma-separated symbols the Market Worker collects |
 | `TM_TRADING_MARKET_TIMEFRAME` | `1m` | Market Worker candle timeframe |
@@ -258,7 +258,7 @@ Current defaults and variables:
 
 TM Hub remains authoritative for human identity, sessions, RBAC, routes, and shared configuration. Until Hub verification is wired, the Management API authenticates two local bearer credentials with an exact-match comparison: a user credential that carries `trading.service.read`, `trading.service.control`, and `trading.operation.read`, and a separate Agent credential that may only act as the Agent named in the request. A missing or invalid credential is `401`; a credential used on an endpoint of the other kind is `403`. The Hub-enforced `trading.*` capability set documented in the TM Hub integration map replaces this local mode without changing the endpoint contracts.
 
-The Desktop client reads its API base URL from `TM_TRADING_API_URL` and its user token from `TM_TRADING_LOCAL_API_TOKEN`. It never stores a token in a document, log, or UI-visible field.
+The Desktop client reads its API base URL from `TM_TRADING_API_URL`, its user token from `TM_TRADING_LOCAL_API_TOKEN`, its initial locale from `TM_TRADING_LOCALE`, and its fallback market symbols from `TM_TRADING_MARKET_SYMBOLS`. It never stores a token in a document, log, or UI-visible field.
 
 ## 7. Observability
 
@@ -283,7 +283,7 @@ The Agent now captures heartbeat timestamps, bounded log tails, exit codes, rest
 - [x] Implement the loopback Management API with exact-capability bearer auth and durable operations.
 - [x] Implement the Agent heartbeat and claimed-command channel.
 - [x] Implement the typed `api-client` crate over the public contracts.
-- [x] Implement the Dioxus Desktop Control Center with Start/Stop/Restart operations and EN/VI localization.
+- [x] Implement the native GPUI Desktop Control Center with Start/Stop/Restart operations, focused sidebar screens, and EN/VI localization.
 - [x] Persist durable operations in the MongoDB `operations` collection with atomic idempotency and fenced transitions.
 - [x] Persist service snapshots in the MongoDB `service_instances` projection, replaced per Agent heartbeat.
 - [x] Port the closed-candle domain model and its memory/MongoDB repositories.
@@ -317,7 +317,7 @@ The Agent now captures heartbeat timestamps, bounded log tails, exit codes, rest
 - [x] Implement the supervised `tm-trading-notification-worker` runtime with atomic lease-based queue claiming and heartbeats.
 - [x] Serve notification outbox, summary, log audit, and test ping endpoints via Management API and integrate the Desktop Notification Center panel.
 - [x] Add secret-redacted system diagnostics and support bundle creation endpoints at `GET /api/v1/system/diagnostics` and `POST /api/v1/system/support-bundle` for Phase 9 release hardening.
-- [x] Add Microsoft Edge WebView2 runtime detection and pre-flight verification on Windows hosts (`apps/desktop/src/webview2_check.rs`).
+- [x] Replace the Dioxus/WebView2 desktop shell with native GPUI 0.3 + gpui-kit 1.1.0; no WebView2 runtime or web assets are required.
 - [x] Integrate System & Runtime Diagnostics panel into Desktop Control Center with bilingual EN/VI strings.
 - [x] Build configuration backup and restore tooling with SHA-256 cryptographic checksums, tamper protection, and merge/overwrite options (`/api/v1/system/backup/export`, `verify`, `restore`).
 - [x] Create automated multi-platform release packaging tool (`scripts/package.ps1`) producing standalone `.zip`/`.tar.gz` distributions with `.sha256` checksums; the Windows-only compatibility entry `scripts/package-desktop-windows.ps1` delegates to it.

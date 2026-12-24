@@ -1,5 +1,7 @@
 # P7 Release Acceptance Report — 2026-12-17
 
+> **Historical note (2026-12-22):** This report records the P0–P7 verification run on the earlier Dioxus desktop. The current desktop is native GPUI 0.3 via `gpui-kit` 1.1.0; see `docs/desktop/unified-dashboard.md`.
+
 This report records the verification run for the P0–P7 upgrade plan. Results use the labels
 `PASS`, `FAIL`, `BLOCKED`, `NOT RUN` and `SKIPPED`. Only observed results are marked `PASS`.
 

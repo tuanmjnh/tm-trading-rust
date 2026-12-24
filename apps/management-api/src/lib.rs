@@ -95,6 +95,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/providers/{provider_instance_id}/test",
             post(routes::test_provider_instance),
         )
+        .route("/api/v1/market/candles", get(market::market_candles))
         .route("/api/v1/market/overview", get(market::market_overview))
         .route("/api/v1/market/pulse", get(market::market_pulse))
         .route("/api/v1/market/funding", get(market::market_funding))

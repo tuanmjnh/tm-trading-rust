@@ -136,7 +136,7 @@ cat << EOF > "${STAGE_DIR}/README.txt"
 ========================================================================
 
 SYSTEM PREREQUISITES:
-  - Windows: Windows 10/11 x64 with Microsoft Edge WebView2 Evergreen.
+  - Windows: Windows 10/11 x64 (GPUI native renderer; no WebView2 required).
   - Linux: webkit2gtk-4.1 / gtk3 packages installed.
   - macOS: macOS 11+ (Big Sur or newer).
 

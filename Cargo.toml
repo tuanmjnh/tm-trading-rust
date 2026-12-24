@@ -28,14 +28,13 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99.1"
+rust-version = "1.100.1"
 
 [workspace.dependencies]
 async-trait = "=0.1.92"
 axum = "=0.8.9"
 chrono = { version = "=0.4.45", features = ["serde"] }
 chrono-tz = "=0.10.4"
-dioxus = { version = "=0.7.10", features = ["desktop"] }
 futures-util = "=0.3.34"
 mongodb = { version = "=3.10.1", default-features = false, features = ["compat-3-0-0", "dns-resolver", "rustls-tls"] }
 process-wrap = { version = "=10.0.1", default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "process-group", "tokio1"] }
@@ -78,6 +77,9 @@ unimplemented = "deny"
 # Build profile optimizations to control disk usage and compile times:
 # Disable debug symbols (debug = 0) for 3rd-party dependencies.
 # This prevents multi-gigabyte PDB debug symbol bloat in target/debug/deps while preserving full debug info for local workspace crates.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 debug = 0
 

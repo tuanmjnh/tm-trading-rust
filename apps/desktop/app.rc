@@ -1,0 +1,36 @@
+// Windows resources for tm-trading-desktop.
+//
+// Resource ID 1 for the ICON entry is required: gpui_platform_windows loads the icon
+// resource by ordinal 1 (LoadImageW with PCREATEWSTR(1)) and registers it as the window
+// class icon, so this file is what supplies the title bar and taskbar icon.
+
+1 ICON "assets/app-icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "TM Trading"
+            VALUE "FileDescription", "TM Trading Control Center"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "tm-trading-desktop"
+            VALUE "LegalCopyright", "Copyright TM Trading"
+            VALUE "OriginalFilename", "tm-trading-desktop.exe"
+            VALUE "ProductName", "TM Trading Control Center"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

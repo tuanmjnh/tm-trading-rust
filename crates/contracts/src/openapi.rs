@@ -27,9 +27,9 @@ use crate::intelligence::{
     ScannerMoverDto,
 };
 use crate::market::{
-    FundingRateDto, LiquidationZoneDto, MarketFundingDto, MarketLiquidationDto, MarketMoverDto,
-    MarketOverviewDto, MarketPulseDto, MarketStateDto, MarketSymbolDto, TradingViewAlertPayload,
-    WebhookResponse,
+    FundingRateDto, LiquidationZoneDto, MarketCandlesDto, MarketFundingDto, MarketLiquidationDto,
+    MarketMoverDto, MarketOverviewDto, MarketPulseDto, MarketStateDto, MarketSymbolDto,
+    TradingViewAlertPayload, WebhookResponse,
 };
 use crate::news::{
     NewsClusterDto, NewsClusterListDto, NewsClusterQueryDto, NewsDirectionDto, NewsFreshnessDto,
@@ -97,6 +97,7 @@ use crate::watchlist::{CreateWatchlistRequest, ReplaceWatchlistSymbolsRequest, W
         test_provider_instance,
         market_overview,
         market_pulse,
+        market_candles,
         market_intelligence,
         list_research_events,
         get_research_event,
@@ -692,6 +693,25 @@ pub fn market_overview() {}
     )
 )]
 pub fn market_pulse() {}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/market/candles",
+    tag = "Market",
+    params(
+        ("symbol" = String, Query, description = "One symbol, such as BTCUSDT"),
+        ("timeframe" = Option<String>, Query, description = "Closed-candle timeframe, default 1m"),
+        ("limit" = Option<usize>, Query, description = "Candles to return, 1 to 500, default 60, oldest first")
+    ),
+    responses(
+        (status = 200, description = "Closed candles for the chart, oldest first", body = MarketCandlesDto),
+        (status = 401, description = "Missing or invalid credentials", body = ApiErrorResponse),
+        (status = 403, description = "Missing capability", body = ApiErrorResponse),
+        (status = 422, description = "Unsupported timeframe or an out-of-range request", body = ApiErrorResponse),
+        (status = 500, description = "Unexpected server error", body = ApiErrorResponse)
+    )
+)]
+pub fn market_candles() {}
 
 #[utoipa::path(
     get,

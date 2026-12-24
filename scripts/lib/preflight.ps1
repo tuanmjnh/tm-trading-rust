@@ -151,17 +151,6 @@ function Invoke-TmPreflight {
         $rows += [pscustomobject]@{ Status = 'FAIL'; Check = 'Binary inventory'; Detail = "Missing: $($missing -join ', ')" }
     }
 
-    if ($NeedsDesktop) {
-        $webView2 = Get-TmWebView2Version
-        if ($webView2 -eq '') {
-            $rows += [pscustomobject]@{ Status = 'FAIL'; Check = 'WebView2 runtime'; Detail = 'Not registered. Install the Microsoft Edge WebView2 Evergreen Bootstrapper.' }
-        } elseif ((Get-TmVersionMajor -Version $webView2) -lt $script:TmMinimumWebView2Major) {
-            $rows += [pscustomobject]@{ Status = 'WARN'; Check = 'WebView2 runtime'; Detail = "$webView2 is below the recommended major $script:TmMinimumWebView2Major" }
-        } else {
-            $rows += [pscustomobject]@{ Status = 'PASS'; Check = 'WebView2 runtime'; Detail = $webView2 }
-        }
-    }
-
     foreach ($directory in @($DataDirectory, $LogDirectory)) {
         if (Test-TmDirectoryWritable -Directory $directory) {
             $rows += [pscustomobject]@{ Status = 'PASS'; Check = 'Writable directory'; Detail = $directory }

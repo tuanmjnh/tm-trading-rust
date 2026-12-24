@@ -1,5 +1,7 @@
 # P0 Baseline Audit — Runtime, Configuration, and Launcher
 
+> **Historical note (2026-12-22):** This baseline predates the native GPUI desktop migration. The current desktop is GPUI 0.3 via `gpui-kit` 1.1.0 with no WebView2 dependency.
+
 Audited commit: `c187a1b3bf4a2bab1ed7a26adbb4ce1f9cf730f8` (`main`, 2026-11-27 08:46:37 +0700)
 Working branch: `feat/p0-deterministic-startup`
 Audit date: 2026-12-11

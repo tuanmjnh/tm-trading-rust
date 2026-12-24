@@ -4,7 +4,7 @@
     Performs a read-only health and diagnostic audit of the TM Trading environment.
 .DESCRIPTION
     Checks:
-      - Operating system and runtime prerequisites (PowerShell, WebView2 Evergreen).
+      - Operating system and runtime prerequisites (PowerShell).
       - Binary inventory in bin/ or target/release/debug.
       - Environment configuration source and masked variable summary (no secret leakage).
       - Management API HTTP liveness and storage readiness.
@@ -129,12 +129,7 @@ if ($env:TM_TRADING_STORE -eq "mongodb") {
 # 2. Prerequisites & Binary Inventory
 Write-Host "`n--- [2/6] Prerequisites & Binaries ---" -ForegroundColor Yellow
 
-$webViewVersion = Get-TmWebView2Version
-if ($webViewVersion) {
-    Write-CheckResult "WebView2" "PASS" "Evergreen runtime version $webViewVersion"
-} else {
-    Write-CheckResult "WebView2" "WARN" "WebView2 Evergreen runtime not detected in registry."
-}
+Write-CheckResult "Desktop renderer" "PASS" "GPUI native renderer (no WebView2 runtime required)"
 
 $missingBins = Test-TmBinaryInventory -Directory $binDir -Extension ".exe"
 if ($missingBins.Count -eq 0) {

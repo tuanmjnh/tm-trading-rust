@@ -15,7 +15,7 @@ This document provides an exhaustive inventory of all environment variables supp
 | `TM_TRADING_LOCAL_API_SUBJECT` | String | `local-operator` | No | Local operator subject used when no Hub session is present. |
 | `TM_TRADING_AGENT_ID` | String | `local-agent` | No | Agent identity recorded on service snapshots by the API. |
 | `TM_TOKEN` | String (Secret) | None | No | Shared secret for TradingView alert webhook authentication. Currently read with `unwrap_or_default()`, so an unset value silently disables the webhook instead of being reported by name. |
-| `TM_TRADING_LOCALE` | String (`en` \| `vi`) | `en` | No | User interface localization language for Desktop application. Read through `Locale::from_source`, so a `.env` value applies; an unrecognized value falls back to English. |
+| `TM_TRADING_LOCALE` | String (`en` \| `vi`) | `en` | No | User interface localization language for the Desktop application. Read through `Locale::from_source`, so a `.env` value applies; overrides the saved language at startup and an unrecognized value falls back to English. |
 | `TM_LOG_FORMAT` | String (`compact` \| `json`) | `compact` | No | Output format for structured logs. Read by `LogFormat::from_source`; an unrecognized value fails with `InvalidLogFormat`. |
 | `RUST_LOG` | String | `info` | No | Filtering directives for `tracing` and `env_logger`. |
 | `TM_ENVIRONMENT` | String (`development` \| `test` \| `production`) | `development` | No | `dev` and `prod` are accepted shorthands. `staging` is **not** accepted by `Environment::parse`, although `apps/management-api/src/main.rs` still tests for it. |
@@ -135,7 +135,7 @@ The notification cadence variables are validated by name: a non-numeric or zero 
 | `TM_AGENT_STATE_DIR` | Path | Agent default directory | Directory holding the Host Agent checkpoint state. `--state-dir` overrides it. |
 | `TM_SERVICE_ID` | String | Per service | Service identifier reported in worker hello frames. Set by the Host Agent. |
 | `TM_SERVICE_INSTANCE_ID` | String | `<worker>@<agent-id>:<pid>` | Instance identifier for a running worker. |
-| `TM_TRADING_DESKTOP_DATA_DIR` | Path | Desktop default directory | Local Desktop state directory. |
+| `TM_TRADING_DESKTOP_DATA_DIR` | Path | `<exe_dir>/data/desktop` | Directory for the Desktop `startup.log` report. Saved preferences (theme, style, accent, language, sidebar mode, window placement) live in `settings.json` under the OS app-config directory resolved through `directories`. |
 | `TM_TRADING_MARKET_SYMBOLS` | Comma-separated | `BTCUSDT,ETHUSDT,SOLUSDT` | Fallback symbols the Desktop market panel uses while no watchlist is stored. At most 50. |
 | `TM_TRADING_BINANCE_FUTURES_URL` | URL | Binance public futures base URL | Override for the futures ticker route used by the API market endpoints. |
 

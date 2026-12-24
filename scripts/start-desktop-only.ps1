@@ -4,7 +4,7 @@
     Launches TM Trading Desktop Control Center only.
 .DESCRIPTION
     Connects Desktop UI to an already-running Management API server.
-    Validates WebView2 runtime and required local tokens before launch.
+    Validates required local tokens before launch.
 #>
 
 [CmdletBinding()]
@@ -85,20 +85,6 @@ if ($missingTokens.Count -gt 0) {
     Write-Host "[ERROR] TM_TRADING_LOCAL_API_TOKEN is not set. Define it in .env or the environment." -ForegroundColor Red
     exit $ExitConfig
 }
-
-# Verify WebView2 runtime
-$wv2 = Get-TmWebView2Version
-if ($wv2 -eq "") {
-    Write-Host "[ERROR] Microsoft Edge WebView2 Evergreen Runtime was not detected." -ForegroundColor Red
-    Write-Host "        Download bootstrapper from: https://go.microsoft.com/fwlink/p/?LinkId=2124703" -ForegroundColor Yellow
-    exit $ExitError
-}
-$major = Get-TmVersionMajor -Version $wv2
-if ($major -lt $script:TmMinimumWebView2Major) {
-    Write-Host "[ERROR] Installed WebView2 version $wv2 is below minimum requirement ($($script:TmMinimumWebView2Major))." -ForegroundColor Red
-    exit $ExitError
-}
-Write-Host "[INFO] WebView2 Runtime: v$wv2 (PASS)" -ForegroundColor Green
 
 # Check API liveness
 $probe = Get-TmHttpRequest -Url "$effectiveApiUrl/api/v1/health/liveness"

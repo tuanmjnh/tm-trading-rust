@@ -1,8 +1,15 @@
-// Configures linker flags for tm-trading-desktop
+// Configures linker flags and Windows resources for tm-trading-desktop.
 fn main() {
-    // Windows defaults to a 1 MB stack. Dioxus desktop + WebView2 initialization
-    // requires a larger stack (8 MB) on Windows MSVC / GNU.
+    println!("cargo:rerun-if-changed=app.rc");
+    println!("cargo:rerun-if-changed=assets/app-icon.ico");
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // The icon and version block are cosmetic, so a missing manifest tool must not
+        // fail the build.
+        embed_resource::compile("app.rc", embed_resource::NONE)
+            .manifest_optional()
+            .expect("failed to embed the Windows app icon");
+
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             println!("cargo:rustc-link-arg-bins=/STACK:8388608");
         } else {

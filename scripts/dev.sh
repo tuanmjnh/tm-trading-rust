@@ -315,17 +315,11 @@ echo "[INFO] Starting the Desktop (locale '$(tm_env_value TM_TRADING_LOCALE "en"
 desktop_root="$REPO_ROOT/apps/desktop"
 
 if [ "$watch" = "1" ]; then
-    if command -v dx >/dev/null 2>&1; then
-        echo "[INFO] Watching with 'dx serve --platform desktop'"
-        (cd "$desktop_root" && dx serve --platform desktop) &
-        desktop_pid=$!
-        wait "$desktop_pid" || true
-        desktop_pid=""
-    elif cargo watch --version >/dev/null 2>&1; then
+    if cargo watch --version >/dev/null 2>&1; then
         echo "[INFO] Watching with 'cargo watch -x run -p tm-trading-desktop'"
         cargo watch -x "run -p tm-trading-desktop" -w "apps/desktop"
     else
-        echo "[WARN] Neither dx nor cargo-watch is installed; running the Desktop without watch."
+        echo "[WARN] cargo-watch is not installed; running the Desktop without watch."
         tm_start_owned_process "$debug_dir/tm-trading-desktop" desktop "$log_directory"
         desktop_pid=$tm_started_pid
         echo "[OK] Desktop started (PID $desktop_pid). Log: $log_directory/desktop.err.log"

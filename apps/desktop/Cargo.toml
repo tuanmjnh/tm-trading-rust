@@ -6,18 +6,27 @@ rust-version.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
-dioxus = { workspace = true }
-futures-util = "=0.3.34"
+crossbeam = "0.8"
+directories = "5.0"
+gpui-kit = "1.1.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = "3.8"
 tokio = { workspace = true }
 tracing = { workspace = true }
+unicode-segmentation = "1.10"
 uuid = { workspace = true }
 
 tm-trading-api-client = { workspace = true }
 tm-trading-config = { workspace = true }
 tm-trading-contracts = { workspace = true }
 tm-trading-observability = { workspace = true }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"
+
+[dev-dependencies]
+hex = "0.4"
 
 [lints]
 workspace = true

@@ -4,9 +4,10 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::Deserialize;
 use tm_trading_contracts::{
     AlertRuleEvaluationDto, ConfluenceScoreDto, CrossScanRowDto, FundingRateDto,
-    LiquidationZoneDto, MacroSeriesDto, MarketFundingDto, MarketIntelligenceDto,
-    MarketLiquidationDto, MarketMoverDto, MarketOverviewDto, MarketPulseDto, MarketRegimeDto,
-    MarketStateDto, MarketSymbolDto, PlatformMaintenanceDto, ReconcileStatusDto, ScannerMoverDto,
+    LiquidationZoneDto, MacroSeriesDto, MarketCandleDto, MarketCandlesDto, MarketFundingDto,
+    MarketIntelligenceDto, MarketLiquidationDto, MarketMoverDto, MarketOverviewDto, MarketPulseDto,
+    MarketRegimeDto, MarketStateDto, MarketSymbolDto, PlatformMaintenanceDto, ReconcileStatusDto,
+    ScannerMoverDto,
 };
 use tm_trading_domain::{
     Candle, DEFAULT_FUNDING_ALERT_RATE, DEFAULT_LEVERAGE_BANDS, DEFAULT_MMR, FundingRateRecord,
@@ -124,6 +125,87 @@ pub async fn market_pulse(
         stale_after_seconds: snapshot.stale_after_seconds,
         movers,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CandlesQuery {
+    pub symbol: String,
+    pub timeframe: Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// Closed candles for one symbol, oldest first. The chart draws this series; the
+/// overview and pulse endpoints stay summary-only reads.
+pub async fn market_candles(
+    State(state): State<AppState>,
+    auth: crate::auth::AuthContext,
+    Query(query): Query<CandlesQuery>,
+) -> Result<Json<MarketCandlesDto>, ApiError> {
+    auth.require_capability(CAPABILITY_MARKET_READ)?;
+    let timeframe = query
+        .timeframe
+        .as_deref()
+        .unwrap_or(DEFAULT_TIMEFRAME)
+        .trim()
+        .to_ascii_lowercase();
+    let timeframe_ms = timeframe_millis(&timeframe).map_err(|_| {
+        ApiError::UnprocessableEntity(format!("unsupported timeframe '{timeframe}'"))
+    })?;
+    let limit = query.limit.unwrap_or(DEFAULT_BARS);
+    if limit == 0 || limit > MAX_BARS {
+        return Err(ApiError::UnprocessableEntity(format!(
+            "limit must be between 1 and {MAX_BARS}"
+        )));
+    }
+    let requested = query.symbol.trim().to_owned();
+    let symbols = normalize_symbols(&[requested])
+        .map_err(|error| ApiError::UnprocessableEntity(error.to_string()))?;
+    let symbol = symbols
+        .first()
+        .cloned()
+        .ok_or_else(|| ApiError::UnprocessableEntity("symbol is required".to_owned()))?;
+
+    let candles = state
+        .candles
+        .recent(&symbol, &timeframe, limit)
+        .await
+        .map_err(ApiError::from)?;
+    let now = Utc::now();
+    let summary = summarize(
+        &symbol,
+        &candles,
+        limit,
+        stale_after_seconds(timeframe_ms),
+        now,
+    );
+
+    Ok(Json(MarketCandlesDto {
+        generated_at: now,
+        symbol,
+        timeframe,
+        state: summary.state,
+        candles: candle_series(&candles),
+    }))
+}
+
+/// The repository returns newest first; a chart reads left to right, so the series
+/// is reversed. A candle without a usable timestamp is skipped rather than placed
+/// at an invented position.
+fn candle_series(candles: &[Candle]) -> Vec<MarketCandleDto> {
+    candles
+        .iter()
+        .rev()
+        .filter_map(|candle| {
+            Some(MarketCandleDto {
+                open_time: millis(candle.open_time())?,
+                open: candle.open(),
+                high: candle.high(),
+                low: candle.low(),
+                close: candle.close(),
+                volume: candle.volume(),
+            })
+        })
+        .collect()
 }
 
 async fn load(state: &AppState, subject: &str, query: MarketQuery) -> Result<Snapshot, ApiError> {
@@ -983,6 +1065,19 @@ mod tests {
             ingest_time: None,
         })
         .expect("valid candle")
+    }
+
+    #[test]
+    fn the_candle_series_reads_oldest_first() {
+        let candles = vec![
+            candle(1_699_999_940_000, 100.0, 101.0, 1.0),
+            candle(1_699_999_880_000, 99.0, 100.0, 1.0),
+        ];
+        let series = candle_series(&candles);
+        assert_eq!(series.len(), 2);
+        assert!(series[0].open_time < series[1].open_time);
+        assert_eq!(series[0].open, 99.0);
+        assert_eq!(series[1].close, 101.0);
     }
 
     #[test]

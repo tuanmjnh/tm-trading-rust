@@ -1,5 +1,7 @@
 # TM Trading Rust — Repository Audit
 
+> **Historical note (2026-12-22):** This audit reviewed the earlier Dioxus/WebView2 desktop. The current desktop is native GPUI 0.3 via `gpui-kit` 1.1.0; see `docs/desktop/unified-dashboard.md`.
+
 - **Repository:** https://github.com/tuanmjnh/tm-trading-rust
 - **Branch reviewed:** `main`
 - **Reviewed commit:** `33a1f4fc5f8f8981811cc54e5e0244b5fa2ad0bd`

@@ -193,21 +193,6 @@ tm_run_preflight() {
     tm_preflight_row FAIL "Binary inventory" "$(( ${#TM_BINARY_NAMES[@]} - $# )) of ${#TM_BINARY_NAMES[@]} executables in $bin_directory. Missing: $*"
   fi
 
-  if [ "$needs_desktop" = "1" ]; then
-    if tm_check_webview2; then
-      major=$(tm_version_major "$tm_webview2_version")
-      if [ "${major:-0}" -lt "$TM_MINIMUM_WEBVIEW2_MAJOR" ]; then
-        tm_preflight_row WARN "WebView2 runtime" "$tm_webview2_version is below the recommended major $TM_MINIMUM_WEBVIEW2_MAJOR"
-      else
-        tm_preflight_row PASS "WebView2 runtime" "$tm_webview2_version"
-      fi
-    elif [ "$tm_webview2_available" = "1" ]; then
-      tm_preflight_row FAIL "WebView2 runtime" "Not registered. Install the Microsoft Edge WebView2 Evergreen Bootstrapper."
-    else
-      tm_preflight_row UNKNOWN "WebView2 runtime" "reg is not available in this shell, so the runtime cannot be verified here."
-    fi
-  fi
-
   for directory in "$data_directory" "$log_directory"; do
     if tm_check_directory_writable "$directory"; then
       tm_preflight_row PASS "Writable directory" "$directory"

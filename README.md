@@ -6,9 +6,9 @@ The authoritative product and architecture specification is [`docs/TM-TRADING-RU
 
 ## Current status
 
-The implemented platform now includes the Axum Management API, typed API client, Dioxus Desktop one-page Dashboard, Market Overview/Market Pulse panels, visible Watchlist, Signal Center, News & Events, and AI Briefing tables with detail Slideovers and EN/VI localization, independent Host Agent, opt-in Market, Research, News, AI, and Notification workers, MongoDB-backed durable operations, provider configuration, owner-scoped watchlists and research-event reads, the deterministic TA/indicator/VSA research engine, the legacy-compatible news source registry and news item store, the RSS/Atom feed adapter with the opt-in News Worker, the AI provider/model/task-route registries with honest model-discovery (`UNSUPPORTED`) and quota (`UNKNOWN`) capability states, evidence-bound AI briefing storage and owner-scoped reads, the durable owner-scoped AI job queue, and the Notification Center panel backed by the durable outbox and audit logs.
+The implemented platform now includes the Axum Management API, typed API client, GPUI Desktop control center, Market Overview/Market Pulse panels, visible Watchlist, Signal Center, News & Events, and AI Briefing tables with detail Slideovers and EN/VI localization, independent Host Agent, opt-in Market, Research, News, AI, and Notification workers, MongoDB-backed durable operations, provider configuration, owner-scoped watchlists and research-event reads, the deterministic TA/indicator/VSA research engine, the legacy-compatible news source registry and news item store, the RSS/Atom feed adapter with the opt-in News Worker, the AI provider/model/task-route registries with honest model-discovery (`UNSUPPORTED`) and quota (`UNKNOWN`) capability states, evidence-bound AI briefing storage and owner-scoped reads, the durable owner-scoped AI job queue, and the Notification Center panel backed by the durable outbox and audit logs.
 
-The P0-P5 stabilization work added canonical `.env` loading, a deterministic `scripts/dev.ps1`, one canonical Windows package flow, `scripts/doctor.ps1`, the `clear_retry_block` operator action, repository-backed Dashboard Summary aggregates with per-section `ok/empty/partial/stale/error` status, the unified single-page dashboard layout, the `cookie` 0.18.4 security update, and the dependency audit record. Implemented code is not the same as runtime-verified behavior: see [`docs/audits/dependency-audit-2026-12-16.md`](docs/audits/dependency-audit-2026-12-16.md) and the final P7 report for what was actually executed versus blocked by missing credentials or external services.
+The P0-P5 stabilization work added canonical `.env` loading, a deterministic `scripts/dev.ps1`, one canonical Windows package flow, `scripts/doctor.ps1`, the `clear_retry_block` operator action, repository-backed Dashboard Summary aggregates with per-section `ok/empty/partial/stale/error` status, the native GPUI desktop control center with sidebar navigation, focused screens, an Overview dashboard, light/dark/system themes, and confirmation dialogs, the `cookie` 0.18.4 security update, and the dependency audit record. Implemented code is not the same as runtime-verified behavior: see [`docs/audits/dependency-audit-2026-12-16.md`](docs/audits/dependency-audit-2026-12-16.md) and the final P7 report for what was actually executed versus blocked by missing credentials or external services.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ The P0-P5 stabilization work added canonical `.env` loading, a deterministic `sc
 2. Run `.\scripts\doctor.ps1` for a read-only preflight.
 3. Run `.\scripts\dev.ps1` for development, or build the release package with `.\scripts\package.ps1`, extract it, configure `.env`, and double-click `start-all-services.cmd`. Use `stop-all-services.cmd` and `status-services.cmd` for the packaged lifecycle.
 
-Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Model discovery and quota endpoints are not implemented by any adapter, so provider profiles report `model_discovery = UNSUPPORTED` and `quota_state = UNKNOWN`. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, Microsoft Edge WebView2 runtime checks, configuration backup/restore with SHA-256 integrity verification, automated release packager (`scripts/package.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
+Phase 7's core news and AI briefing deliverables are implemented, including dedicated Anthropic Messages and Gemini `generateContent` adapters; OpenAI and OpenRouter currently use the OpenAI-compatible adapter. Model discovery and quota endpoints are not implemented by any adapter, so provider profiles report `model_discovery = UNSUPPORTED` and `quota_state = UNKNOWN`. Phase 8 delivers the complete multichannel notification system: domain models, durable outbox queue and audit logs, Telegram transport client, supervised notification worker, Management API endpoints, and Desktop Notification Center panel. Phase 9 completes the local desktop release hardening: secret-redacted system diagnostics, support bundle export, GPUI native desktop packaging, configuration backup/restore with SHA-256 integrity verification, automated release packager (`scripts/package.ps1`), and detailed operational runbooks. The project continues to reuse the existing MongoDB data where practical and does not perform a destructive migration.
 
 ## Product boundary
 
@@ -110,14 +110,8 @@ cargo run -p tm-trading-management-api
 cargo run -p tm-trading-desktop
 ```
 
-#### Option C: Native Dioxus Hot-Reload (`dx serve`)
-To enable instant template and CSS hot-reloading without re-compilation, install the official Dioxus CLI:
-```powershell
-cargo install dioxus-cli --locked
-cd apps/desktop
-dx serve --platform desktop
-```
-*(The configuration file `apps/desktop/Dioxus.toml` is pre-configured for desktop hot-reloading).*
+#### Desktop UI technology (GPUI)
+`apps/desktop` uses GPUI 0.3 through `gpui-kit` 1.1.0. It renders natively without a web view and requires no WebView2 runtime. Re-run `cargo run -p tm-trading-desktop` after changes; GPUI has no hot-reload server. `scripts/dev.ps1 -Watch` (or `scripts/dev.sh --watch`) rebuilds and restarts the desktop binary when `apps/desktop/src` changes.
 
 #### Option D: Workspace Cleanup & Disk Optimization
 Cargo build caches can accumulate gigabytes of debug symbols and intermediate objects over time. You can clean up with:
@@ -140,7 +134,10 @@ Cargo build caches can accumulate gigabytes of debug symbols and intermediate ob
 - `TM_DATABASE_URI`: MongoDB connection URI (default in dev scripts: `mongodb://127.0.0.1:27017`).
 - `TM_DATABASE_NAME`: Database name (default: `tm-trading-rust`).
 - `TM_STORAGE_ALLOW_INSECURE_DEV`: Set to `1` or `true` in local development to permit non-TLS MongoDB connections and activate automatic dev fallback configurations.
-- `TM_TRADING_DESKTOP_DATA_DIR`: Custom data cache directory for WebView2 profile storage.
+- `TM_TRADING_DESKTOP_DATA_DIR`: Custom data directory for the desktop `startup.log` report (default `<exe_dir>/data/desktop`).
+- `TM_TRADING_MARKET_SYMBOLS`: Fallback comma-separated symbols used by Market views when no watchlist is stored.
+
+Desktop settings (theme, style, accent, language, sidebar mode) are saved in `settings.json` under the OS app-config directory through `directories`; a `.env` or process value for `TM_TRADING_LOCALE`, `TM_TRADING_API_URL`, or `TM_TRADING_MARKET_SYMBOLS` overrides the saved value at startup.
 - `RUST_LOG`: Log level filter (e.g. `info`, `debug`, `trace`).
 
 ```powershell
@@ -177,7 +174,7 @@ No command is considered passed unless it was executed and its result observed. 
 - [`docs/migration/module-mapping.md`](docs/migration/module-mapping.md) — source-to-target mapping
 - [`docs/migration/data-contract-map.md`](docs/migration/data-contract-map.md) — MongoDB and event contract map
 - [`docs/migration/tm-hub-integration-map.md`](docs/migration/tm-hub-integration-map.md) — TM Hub integration contract
-- [`docs/desktop/unified-dashboard.md`](docs/desktop/unified-dashboard.md) — single-page Dashboard layout, data meanings and overlay rules
+- [`docs/desktop/unified-dashboard.md`](docs/desktop/unified-dashboard.md) — GPUI Desktop Control Center: shell layout, screens, overlays, theme, and data rules
 - [`docs/configuration/overview.md`](docs/configuration/overview.md) — configuration precedence, ownership and environment forwarding
 - [`docs/configuration/environment-variables.md`](docs/configuration/environment-variables.md) — exhaustive variable reference
 - [`docs/configuration/local-windows-setup.md`](docs/configuration/local-windows-setup.md) — local Windows setup, startup, doctor and troubleshooting
@@ -188,3 +185,19 @@ No command is considered passed unless it was executed and its result observed. 
 ## Development rules
 
 See [`AGENTS.md`](AGENTS.md). The legacy repository at `D:\Applications\tm-trading` is a read-only migration reference during the port; it is not modified by this project.
+
+## Build & Disk Optimization
+
+`Cargo.toml` is configured to keep Rust build artifacts compact:
+
+- `[profile.dev]` uses `debug = "line-tables-only"`.
+- `[profile.dev.package."*"]` and `[profile.test.package."*"]` set `debug = 0`.
+- `[profile.release]` sets `strip = "debuginfo"`.
+
+Common commands:
+
+```powershell
+cargo check --workspace
+cargo test --workspace
+cargo clean
+```

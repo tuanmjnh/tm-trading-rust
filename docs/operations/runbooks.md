@@ -124,18 +124,19 @@ $env:TM_TRADING_LOCAL_API_TOKEN = "local-user-token"
 
 Expected result:
 
-- the header shows `Connected`;
-- the table lists the Agent's reported instances with desired state, observed state, readiness, restart count, and last exit code;
-- `Start` is disabled while desired state is `RUNNING`, and `Stop`/`Restart` are disabled while it is `STOPPED`;
-- an action shows `Waiting for the Agent to finish…` while the operation is pending and then the terminal operation status with the Agent's result summary;
-- the `EN`/`VI` toggle switches every label, and the choice is remembered for the session;
-- the Watchlists panel lists the authenticated subject's lists, marks the default one, and lets you create a list, replace its symbols with a comma-separated field, and delete it; the server normalizes symbols, so `btcusdt` is stored as `BTCUSDT` and duplicates collapse;
-- the AI Briefing panel lists the authenticated owner's research events, queues one `research_explanation` request for the selected event, shows its queued, claimed, or terminal status, and exposes the published briefing after success;
+- the GPUI window opens natively with no WebView2 runtime;
+- the status bar shows the last refresh time, connection state (`Connected`), service readiness ratio, and the API URL;
+- the sidebar shows Overview, Market, Signals, News, AI Briefings, AI Providers, Notifications, Diagnostics, Watchlists, and Settings, with `Ctrl+1`…`Ctrl+0` shortcuts;
+- the Overview screen's Service Fleet table lists the Agent's reported instances with observed state, readiness, restart count, and action buttons; Start/Stop/Restart and Clear Retry Block ask for confirmation and then show the operation status;
+- the Settings screen switches theme mode (System/Light/Dark), visual style, accent color, language (EN/VI), and sidebar mode (Expanded/Rail/Hidden); the language and theme choice are saved to `settings.json`;
+- the Watchlists screen lists the authenticated subject's lists, marks the default one, and lets you create a list, replace its symbols with a comma-separated field, and delete it after confirmation; the server normalizes symbols, so `btcusdt` is stored as `BTCUSDT` and duplicates collapse;
+- the AI Briefings screen lists the authenticated owner's research events and briefings, queues one `research_explanation` request for the selected event, and shows queued, claimed, or terminal status;
+- when the API is unreachable, screens show an error banner and an empty state instead of a loading message, and repopulate after the API returns;
 - closing the window leaves the Agent and its workers running; the worker is spawned detached and is not a child of the Desktop process.
 
-The WebView2 profile lives in `<exe_dir>/data/desktop`. Override it with `TM_TRADING_DESKTOP_DATA_DIR` when the executable directory is read-only. If the window never appears while `msedgewebview2.exe` crash events with `0x80000003` are logged, the profile directory is the first thing to relocate.
+The startup report is written to `<exe_dir>/data/desktop/startup.log`. Override the directory with `TM_TRADING_DESKTOP_DATA_DIR` when the executable directory is read-only. Saved preferences (theme, style, accent, language, sidebar mode) and window placement live in the OS app-config directory through `directories`; remove `settings.json` there to reset the desktop UI.
 
-Localized UI strings live in `apps/desktop/src/i18n.rs`. Operation result summaries are produced by the Agent and are returned in English; they are not yet routed through the localization layer.
+Localized UI strings live in `apps/desktop/src/i18n.rs`. This includes translated enum values for readiness, signal quality/freshness, news level/direction/health, notification channel/priority/state, job/operation status, and diagnostics yes/no. Operation result summaries are produced by the Agent and are returned in English; raw API error text and identifiers also remain in English.
 
 ## Run with durable stores
 
@@ -541,7 +542,7 @@ curl -H "Authorization: Bearer $env:TM_TRADING_LOCAL_API_TOKEN" `
 ```
 
 - Requires `trading.service.read` capability.
-- Returns host OS, CPU architecture, server version, service uptime, storage engine (`redb` / `postgres` / `memory`), worker heartbeat snapshots, and notification queue statistics.
+- Returns host OS, CPU architecture, API version, server uptime, storage engine (`memory` or `mongodb`) and database name, worker heartbeat snapshots, and notification queue statistics.
 - Secrets (tokens, keys, user credentials) are unconditionally stripped from all diagnostics structures.
 
 ### Generate Support Bundle
@@ -553,7 +554,7 @@ curl -X POST `
 ```
 
 - Returns a timestamped `bundle_<uuid>` containing a full system diagnostics snapshot, active worker states, and redaction confirmation statement suitable for sharing with engineers or support tickets.
-- Also available as a one-click button in the Desktop Control Center -> System Diagnostics panel.
+- Also available in the Desktop Control Center: open **Diagnostics** and use **Generate Support Bundle**, then confirm the dialog.
 
 ---
 

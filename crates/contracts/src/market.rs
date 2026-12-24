@@ -106,6 +106,28 @@ pub struct MarketLiquidationDto {
     pub zones: Vec<LiquidationZoneDto>,
 }
 
+/// One closed candle in a series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct MarketCandleDto {
+    pub open_time: DateTime<Utc>,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+}
+
+/// Closed candles for one symbol and timeframe, oldest first so a chart can draw
+/// it in reading order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct MarketCandlesDto {
+    pub generated_at: DateTime<Utc>,
+    pub symbol: String,
+    pub timeframe: String,
+    pub state: MarketStateDto,
+    pub candles: Vec<MarketCandleDto>,
+}
+
 /// Inbound TradingView webhook payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct TradingViewAlertPayload {

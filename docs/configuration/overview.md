@@ -5,7 +5,7 @@
 TM Trading Rust is an information-first, read-only trading intelligence and operational platform built in Rust. It does not execute live orders, hold broker trading credentials, or alter user accounts. Central identity, RBAC, and credentials reside in TM Hub.
 
 The application runtime is composed of three tiers:
-1. **Desktop Client (`apps/desktop`)**: High-density Dioxus Desktop UI interacting with the loopback Management API.
+1. **Desktop Client (`apps/desktop`)**: Native GPUI 0.3 desktop UI (through `gpui-kit` 1.1.0, no web view or WebView2 runtime) interacting with the loopback Management API.
 2. **Management API (`apps/management-api`)**: Axum-based HTTP server managing service states, settings, telemetry, market snapshots, AI jobs, and notification outbox queues.
 3. **Host Agent (`apps/agent`) & Supervised Workers (`workers/*`)**:
    - The single Host Agent oversees 6 dedicated worker processes.

@@ -1,6 +1,6 @@
 # TM Trading Rust - Cross-Platform Build & Packaging Guide (Windows, Linux, macOS)
 
-> Status: Complete as of Phase 9 (2026-11-23).<br>
+> Status: Updated for the native GPUI desktop migration (2026-12-22).<br>
 > Authority: [`docs/TM-TRADING-RUST-MASTER-ROADMAP.md`](../TM-TRADING-RUST-MASTER-ROADMAP.md)
 
 ---
@@ -11,7 +11,7 @@ The TM Trading Rust codebase is designed for high-performance, cross-platform co
 
 | Component | Target Binary | Windows (x64) | Linux (x64 / aarch64) | macOS (Intel / Apple Silicon) |
 | :--- | :--- | :---: | :---: | :---: |
-| **Desktop Control Center** | `tm-trading-desktop` | WebView2 | WebKitGTK 4.1 | WebKit (Cocoa) |
+| **Desktop Control Center** | `tm-trading-desktop` | GPUI native (Direct3D) | GPUI native (X11/Wayland) | GPUI native (Metal/Cocoa) |
 | **Management API Server** | `tm-trading-management-api` | Win32 Sockets | Linux epoll | macOS kqueue |
 | **Supervised Host Agent** | `tm-trading-agent` | Job Object | Process Groups | Process Groups |
 | **Market Worker** | `tm-trading-market-worker` | Native | Native | Native |
@@ -55,7 +55,7 @@ The script automatically detects the host OS and architecture, compiles release 
 
 ### A. Windows (x86_64)
 1. **Rust Toolchain**: `x86_64-pc-windows-msvc` (Visual Studio C++ Build Tools or Community Edition).
-2. **WebView2 Runtime**: Microsoft Edge WebView2 Evergreen (pre-installed on Windows 11 and modern Windows 10; [Bootstrapper Link](https://go.microsoft.com/fwlink/p/?LinkId=2124703) if missing).
+2. **Desktop runtime**: No WebView2 runtime or browser engine is required; the desktop renders natively with GPUI.
 3. **Build Command**:
    ```powershell
    cargo build --workspace --release
@@ -65,22 +65,24 @@ The script automatically detects the host OS and architecture, compiles release 
 ---
 
 ### B. Linux (Ubuntu / Debian / Fedora / Arch)
-Dioxus Desktop uses `wry` which requires GTK3 and WebKitGTK development packages.
+The GPUI desktop renders natively on X11 or Wayland. WebKitGTK is no longer required. Install a C toolchain, `pkg-config`, OpenSSL development headers, and the standard X11/Wayland, fontconfig, and xkbcommon development packages for your distribution.
 
 #### 1. Install System Dependencies:
 - **Ubuntu / Debian / Linux Mint**:
   ```bash
   sudo apt-get update
-  sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev build-essential pkg-config libssl-dev
+  sudo apt-get install -y build-essential pkg-config libssl-dev libfontconfig1-dev libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev
   ```
 - **Fedora / RHEL**:
   ```bash
-  sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel gcc pkgconf-pkg-config openssl-devel
+  sudo dnf install -y gcc gcc-c++ pkgconf-pkg-config openssl-devel fontconfig-devel libxkbcommon-devel libX11-devel libxcb-devel wayland-devel
   ```
 - **Arch Linux / Manjaro**:
   ```bash
-  sudo pacman -S webkit2gtk-4.1 gtk3 libayatana-appindicator base-devel pkgconf openssl
+  sudo pacman -S base-devel pkgconf openssl fontconfig libxkbcommon libx11 libxcb wayland
   ```
+
+A graphical session (X11 or Wayland) is required to run the desktop binary; the API, Agent, and workers run headlessly.
 
 #### 2. Build:
 ```bash
@@ -91,7 +93,7 @@ Binaries are produced in `target/release/` (e.g. `tm-trading-desktop`, `tm-tradi
 ---
 
 ### C. macOS (Apple Silicon M1/M2/M3/M4 & Intel x86_64)
-Dioxus Desktop uses Apple's native WebKit framework via Cocoa; no extra third-party libraries are required.
+The GPUI desktop renders natively through Metal/Cocoa; no web view framework or extra third-party libraries are required.
 
 #### 1. Install Xcode Command Line Tools:
 ```bash
@@ -120,7 +122,7 @@ lipo -create -output target/release/tm-trading-desktop \
 
 All executables reside in `target/release/` (or `dist/tm-trading-<platform>/bin/`):
 
-1. **`tm-trading-desktop`** (`.exe` on Windows): Dioxus Desktop Control Center with bilingual EN/VI UI.
+1. **`tm-trading-desktop`** (`.exe` on Windows): Native GPUI Desktop Control Center with bilingual EN/VI UI.
 2. **`tm-trading-management-api`** (`.exe` on Windows): Loopback HTTP/REST management and metrics server.
 3. **`tm-trading-agent`** (`.exe` on Windows): Supervisor host agent managing worker life-cycles.
 4. **`tm-trading-market-worker`** (`.exe` on Windows): Closed public bar ingestion worker.

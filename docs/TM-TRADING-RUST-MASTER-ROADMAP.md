@@ -5,6 +5,7 @@
 > **Version:** 1.0`<br>
 > **Date:** 2026-11-17`<br>
 > **Primary target:** Windows Desktop first; Cloud Services and Web Dashboard later`<br>
+> **Update (2026-12-22):** The desktop client is now a native GPUI 0.3 application built with `gpui-kit` 1.1.0, with sidebar navigation, an Overview dashboard, focused screens, and confirmation dialogs. Dioxus/WebView2 statements below are retained as the original planning baseline; see `docs/desktop/unified-dashboard.md` for the current UI.<br>
 > **Language policy:** All source code, code comments, logs, identifiers and technical documentation written by coding agents must be in English. User-facing Vietnamese/English strings must be localized through the UI localization layer.
 > **Product authority:** This document is the authoritative direction for the new `tm-trading-rust` repository. Existing `tm-trading` V5.0 and V4.2 documents are migration references, not a reason to recreate the old Nuxt/Nitro architecture.
 
@@ -275,7 +276,9 @@ A user may operate more than one Agent at once. A service definition is logical;
 | Container | Docker/OCI images | Linux workers/API packaging |
 | Windows service | Windows Service integration later | Optional boot-time Agent mode |
 
-### 3.2 Dioxus decision
+### 3.2 Dioxus decision (superseded by GPUI)
+
+> **Superseded (2026-12-22):** The implemented desktop uses native GPUI 0.3 through `gpui-kit` 1.1.0 and has no web view. The Dioxus/WebView2 rationale below is kept as historical decision context.
 
 Use **Dioxus** rather than egui for this project because the product requires Desktop first and a Web Dashboard later with a high level of shared UI and domain logic.
 

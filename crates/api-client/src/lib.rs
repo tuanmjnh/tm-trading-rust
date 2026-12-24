@@ -6,11 +6,11 @@ use tm_trading_contracts::{
     AiBriefingDto, AiBriefingListDto, AiBriefingQueryDto, AiJobDto, AiJobListDto, AiJobQueryDto,
     AiModelDto, AiModelListDto, AiProviderProfileDto, AiProviderProfileListDto, AiTaskRouteDto,
     AiTaskRouteListDto, BackupArchiveDto, CreateOperationRequest, CreateProviderInstanceRequest,
-    CreateWatchlistRequest, DashboardSummaryDto, HealthResponse, MarketFundingDto,
-    MarketIntelligenceDto, MarketLiquidationDto, MarketOverviewDto, MarketPulseDto, NewAiJobDto,
-    NewAiModelDto, NewAiProviderProfileDto, NewAiTaskRouteDto, NewsClusterListDto,
-    NewsClusterQueryDto, NewsItemDto, NewsListDto, NewsQueryDto, NewsSourceListDto,
-    NotificationLogListDto, NotificationLogQueryDto, NotificationOutboxListDto,
+    CreateWatchlistRequest, DashboardSummaryDto, HealthResponse, MarketCandlesDto,
+    MarketFundingDto, MarketIntelligenceDto, MarketLiquidationDto, MarketOverviewDto,
+    MarketPulseDto, NewAiJobDto, NewAiModelDto, NewAiProviderProfileDto, NewAiTaskRouteDto,
+    NewsClusterListDto, NewsClusterQueryDto, NewsItemDto, NewsListDto, NewsQueryDto,
+    NewsSourceListDto, NotificationLogListDto, NotificationLogQueryDto, NotificationOutboxListDto,
     NotificationOutboxQueryDto, NotificationOutboxSummaryDto, NotificationSummaryQueryDto,
     OperationActionDto, OperationResponse, ProviderDefinitionDto, ProviderInstanceDto,
     ReplaceWatchlistSymbolsRequest, ResearchEventDto, ResearchEventListDto, ResearchEventQueryDto,
@@ -456,6 +456,32 @@ impl ManagementApiClient {
     ) -> Result<MarketPulseDto, ApiClientError> {
         self.get_market("/api/v1/market/pulse", symbols, timeframe, bars)
             .await
+    }
+
+    /// Closed candles for one symbol, oldest first, for the chart on the Market screen.
+    pub async fn market_candles(
+        &self,
+        symbol: &str,
+        timeframe: &str,
+        limit: usize,
+    ) -> Result<MarketCandlesDto, ApiClientError> {
+        let path = "/api/v1/market/candles";
+        let response = self
+            .http
+            .get(format!("{}{path}", self.base_url))
+            .bearer_auth(&self.token)
+            .query(&[
+                ("symbol", symbol.to_owned()),
+                ("timeframe", timeframe.to_owned()),
+                ("limit", limit.to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|error| ApiClientError::Request {
+                path: path.to_owned(),
+                message: error.to_string(),
+            })?;
+        Self::decode(response, path).await
     }
 
     pub async fn market_funding(&self) -> Result<MarketFundingDto, ApiClientError> {

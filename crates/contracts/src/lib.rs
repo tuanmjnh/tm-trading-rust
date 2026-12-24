@@ -45,9 +45,9 @@ pub use intelligence::{
     ScannerMoverDto,
 };
 pub use market::{
-    FundingRateDto, LiquidationZoneDto, MarketFundingDto, MarketLiquidationDto, MarketMoverDto,
-    MarketOverviewDto, MarketPulseDto, MarketStateDto, MarketSymbolDto, TradingViewAlertPayload,
-    WebhookResponse,
+    FundingRateDto, LiquidationZoneDto, MarketCandleDto, MarketCandlesDto, MarketFundingDto,
+    MarketLiquidationDto, MarketMoverDto, MarketOverviewDto, MarketPulseDto, MarketStateDto,
+    MarketSymbolDto, TradingViewAlertPayload, WebhookResponse,
 };
 pub use news::{
     NewsClusterDto, NewsClusterListDto, NewsClusterQueryDto, NewsDirectionDto, NewsFreshnessDto,

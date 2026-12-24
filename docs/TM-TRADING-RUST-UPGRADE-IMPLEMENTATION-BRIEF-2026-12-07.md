@@ -1,5 +1,7 @@
 # TM Trading Rust — System Stabilization, Truthful Data & Unified Dashboard Upgrade
 
+> **Historical note (2026-12-22):** This brief records the P0–P7 plan and audit snapshot. The implemented desktop is now native GPUI 0.3 via `gpui-kit` 1.1.0 (no Dioxus, no WebView2) with sidebar navigation and focused screens. Dioxus/WebView2/source-file references below describe the audited baseline, not the current UI; see `docs/desktop/unified-dashboard.md`.
+>
 > **Document type:** Implementation brief / coding-agent execution order  
 > **Repository:** `https://github.com/tuanmjnh/tm-trading-rust`  
 > **Target branch:** `main` (create a dedicated feature branch before editing)  

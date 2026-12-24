@@ -50,7 +50,7 @@ Run the unified PowerShell development launcher:
 ```
 
 Options:
-- `.\scripts\dev.ps1 -Watch`: Watches `apps/desktop` and auto-restarts Desktop UI upon saving code.
+- `.\scripts\dev.ps1 -Watch`: Watches `apps/desktop` and rebuilds/restarts the desktop binary when source files change (`cargo-watch` is used when installed; otherwise the script's file watcher does this).
 - `.\scripts\dev.ps1 -Locale en`: Starts UI in English (default is `vi`).
 - `.\scripts\dev.ps1 -Clean`: Runs `cargo clean` before building.
 - `.\scripts\dev.ps1 -SkipBuild`: Uses the binaries already in `target\debug`.
@@ -67,7 +67,7 @@ Options:
 2. Pre-builds all workspace binaries (`api`, `agent`, `desktop`, and all 6 workers) and verifies each one exists in `target\debug`.
 3. Starts `tm-trading-management-api.exe` on the bind address from configuration and waits until `GET /api/v1/health` answers `200`. A live process whose storage is not ready is reported as a failure, not a success.
 4. Starts `tm-trading-agent.exe` with `--start all` to supervise the worker fleet, then waits for the service snapshots it reports.
-5. Launches the Dioxus Desktop UI (`tm-trading-desktop.exe`).
+5. Launches the native GPUI Desktop UI (`tm-trading-desktop.exe`).
 
 The Host Agent checkpoint directory (`target\debug\data\agent`) is kept between runs. Nothing in `dev.ps1` deletes it; a worker that is blocked is recovered with `-RecoverWorker <service-instance-id>`. On exit the launcher stops only the processes it started, identified by their process IDs, and asks each to close on its own before any force is considered.
 
@@ -92,8 +92,9 @@ Log files are placed in `target\logs\` during development:
 - `target\logs\agent.log`: Host Agent lifecycle events, worker spawn messages, and heartbeat status.
 
 To verify service status:
-1. Open Desktop UI — the **Service Control Center** on the unified dashboard displays all 6 services with live PIDs, readiness indicators (`READY`), and uptime.
-2. In browser or curl:
+1. Open the Desktop UI — the **Overview** screen's **Service Fleet** card lists the registered services with observed state, readiness, restart count, and action buttons. Other screens (Market, Signals, News, Briefings, Providers, Notifications, Diagnostics, Watchlists, Settings) are in the sidebar.
+2. The desktop startup report is written to `<exe_dir>\data\desktop\startup.log` (override with `TM_TRADING_DESKTOP_DATA_DIR`); saved preferences live in `settings.json` under the OS app-config directory.
+3. Or query the API directly:
    ```bash
    curl http://127.0.0.1:8787/api/v1/services
    ```
