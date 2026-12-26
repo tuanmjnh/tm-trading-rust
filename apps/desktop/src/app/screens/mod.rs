@@ -1,0 +1,11 @@
+mod briefings;
+mod diagnostics;
+mod market;
+mod news;
+mod notifications;
+mod overview;
+mod providers;
+mod settings;
+mod signals;
+mod slideover;
+mod watchlists;
