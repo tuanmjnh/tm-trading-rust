@@ -1,0 +1,4 @@
+[alias]
+desktop = "run -p tm-trading-desktop"
+api = "run -p tm-trading-management-api"
+agent = "run -p tm-trading-agent"
