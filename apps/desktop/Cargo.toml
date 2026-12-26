@@ -6,15 +6,15 @@ rust-version.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
-crossbeam = "0.8"
-directories = "5.0"
-gpui-kit = "1.1.0"
+crossbeam = { workspace = true }
+directories = { workspace = true }
+gpui-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = "3.8"
+tempfile = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-unicode-segmentation = "1.10"
+unicode-segmentation = { workspace = true }
 uuid = { workspace = true }
 
 tm-trading-api-client = { workspace = true }
@@ -23,10 +23,10 @@ tm-trading-contracts = { workspace = true }
 tm-trading-observability = { workspace = true }
 
 [target.'cfg(windows)'.build-dependencies]
-embed-resource = "3.0"
+embed-resource = { workspace = true }
 
 [dev-dependencies]
-hex = "0.4"
+hex = { workspace = true }
 
 [lints]
 workspace = true
