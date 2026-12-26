@@ -143,19 +143,27 @@ pub(super) fn setting_row(
     let theme = *theme;
     div()
         .flex()
-        .items_start()
+        .items_center()
         .justify_between()
         .gap(px(16.))
         .w_full()
         .child(
             div()
-                .w(px(180.))
-                .flex_none()
+                .flex_1()
+                .min_w(px(0.))
                 .text_size(px(12.))
                 .text_color(theme.text)
                 .child(label.into()),
         )
-        .child(div().flex_1().min_w(px(0.)).child(control))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap(px(8.))
+                .child(control),
+        )
 }
 
 pub(super) fn kv_row(
