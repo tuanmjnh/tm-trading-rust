@@ -292,6 +292,9 @@ enum WorkerCommand {
         message: Option<String>,
     },
     GenerateSupportBundle,
+    SelectChart {
+        symbol: String,
+    },
 }
 
 enum WorkerUpdate {
@@ -373,6 +376,9 @@ fn spawn_worker(
                 };
                 let mut tick: u64 = 0;
                 let mut pending_operation: Option<String> = None;
+                // Symbol picked on the market screen; the chart follows it until the
+                // user picks another one.
+                let mut chart_symbol: Option<String> = None;
                 loop {
                     while let Ok(command) = cmd_rx.try_recv() {
                         match command {
@@ -523,6 +529,15 @@ fn spawn_worker(
                                             .send(WorkerUpdate::ActionFailed(error.to_string()));
                                     }
                                 }
+                            }
+                            WorkerCommand::SelectChart { symbol } => {
+                                chart_symbol = Some(symbol.clone());
+                                let _ = upd_tx.send(WorkerUpdate::MarketCandles(
+                                    client
+                                        .market_candles(&symbol, "1m", 60)
+                                        .await
+                                        .map_err(|e| e.to_string()),
+                                ));
                             }
                             WorkerCommand::TestProvider { id } => {
                                 let result = client
@@ -712,10 +727,11 @@ fn spawn_worker(
                     let _ =
                         upd_tx.send(WorkerUpdate::MarketPulse(pulse.map_err(|e| e.to_string())));
 
-                    if let Some(symbol) = symbols.first() {
+                    let chart_target = chart_symbol.clone().or_else(|| symbols.first().cloned());
+                    if let Some(symbol) = chart_target {
                         let _ = upd_tx.send(WorkerUpdate::MarketCandles(
                             client
-                                .market_candles(symbol, "1m", 60)
+                                .market_candles(&symbol, "1m", 60)
                                 .await
                                 .map_err(|e| e.to_string()),
                         ));
@@ -899,6 +915,7 @@ pub struct AppView {
     market_overview: Option<MarketOverviewDto>,
     market_pulse: Option<MarketPulseDto>,
     market_candles: Option<MarketCandlesDto>,
+    chart_symbol: Option<String>,
     market_error: Option<String>,
     market_funding: Option<MarketFundingDto>,
     market_liquidations: Vec<MarketLiquidationDto>,
@@ -1082,6 +1099,7 @@ impl AppView {
             watchlist_error: None,
             market_overview: None,
             market_candles: None,
+            chart_symbol: None,
             market_pulse: None,
             market_error: None,
             market_funding: None,
@@ -2605,50 +2623,66 @@ impl AppView {
             ));
         }
         let overview_body = if let Some(overview) = self.market_overview.clone() {
-            let mut rows = vec![table_row(
-                &theme,
-                true,
-                vec![
-                    text_cell(t(lang, "market.symbol"), 110., false, &theme),
-                    text_cell(t(lang, "market.last_close"), 100., true, &theme),
-                    text_cell(t(lang, "market.change"), 86., true, &theme),
-                    text_cell(t(lang, "market.high"), 90., true, &theme),
-                    text_cell(t(lang, "market.low"), 90., true, &theme),
-                    text_cell(t(lang, "market.volume"), 100., true, &theme),
-                    text_cell(t(lang, "market.status"), 96., false, &theme),
-                ],
-            )];
-            for symbol in &overview.symbols {
-                rows.push(table_row(
+            let mut rows: Vec<AnyElement> = vec![
+                table_row(
                     &theme,
-                    false,
+                    true,
                     vec![
-                        div()
-                            .w(px(110.))
-                            .flex_none()
-                            .truncate()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(symbol.symbol.clone())
-                            .into_any_element(),
-                        text_cell(format_number(symbol.last_close), 100., true, &theme),
-                        text_cell(format_percent(symbol.change_percent), 86., true, &theme),
-                        text_cell(format_number(symbol.high), 90., true, &theme),
-                        text_cell(format_number(symbol.low), 90., true, &theme),
-                        text_cell(format_number(symbol.volume), 100., true, &theme),
-                        div()
-                            .w(px(96.))
-                            .flex_none()
-                            .child(widgets::badge(
-                                t(lang, market_state_key(symbol.state)),
-                                market_state_color(&theme, symbol.state),
-                                theme.surface_hover,
-                                &theme,
-                            ))
-                            .into_any_element(),
+                        text_cell(t(lang, "market.symbol"), 110., false, &theme),
+                        text_cell(t(lang, "market.last_close"), 100., true, &theme),
+                        text_cell(t(lang, "market.change"), 86., true, &theme),
+                        text_cell(t(lang, "market.high"), 90., true, &theme),
+                        text_cell(t(lang, "market.low"), 90., true, &theme),
+                        text_cell(t(lang, "market.volume"), 100., true, &theme),
+                        text_cell(t(lang, "market.status"), 96., false, &theme),
                     ],
-                ));
+                )
+                .into_any_element(),
+            ];
+            for (index, symbol) in overview.symbols.iter().enumerate() {
+                let target = symbol.symbol.clone();
+                rows.push(
+                    div()
+                        .id(("market-row", index))
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .rounded(theme.r(6.))
+                        .hover(move |style| style.bg(theme.surface_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.select_chart_symbol(target.clone(), cx);
+                        }))
+                        .child(table_row(
+                            &theme,
+                            false,
+                            vec![
+                                div()
+                                    .w(px(110.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text)
+                                    .child(symbol.symbol.clone())
+                                    .into_any_element(),
+                                text_cell(format_number(symbol.last_close), 100., true, &theme),
+                                text_cell(format_percent(symbol.change_percent), 86., true, &theme),
+                                text_cell(format_number(symbol.high), 90., true, &theme),
+                                text_cell(format_number(symbol.low), 90., true, &theme),
+                                text_cell(format_number(symbol.volume), 100., true, &theme),
+                                div()
+                                    .w(px(96.))
+                                    .flex_none()
+                                    .child(widgets::badge(
+                                        t(lang, market_state_key(symbol.state)),
+                                        market_state_color(&theme, symbol.state),
+                                        theme.surface_hover,
+                                        &theme,
+                                    ))
+                                    .into_any_element(),
+                            ],
+                        ))
+                        .into_any_element(),
+                );
             }
             div()
                 .flex()
@@ -2666,7 +2700,7 @@ impl AppView {
             )
             .into_any_element()
         };
-        let chart_body = self.market_chart_body(&theme, lang);
+        let chart_body = self.market_chart_body(&theme, lang, cx);
         body = body.child(panel(
             &theme,
             t(lang, "market.chart_title"),
@@ -2710,13 +2744,29 @@ impl AppView {
             None,
             intel_body,
         ));
-        let _ = cx;
         body.into_any_element()
     }
 
-    /// Candles for the first tracked symbol, drawn with the chart component that ships
+    /// Shows the candles of the symbol the user picked on the market screen.
+    fn select_chart_symbol(&mut self, symbol: String, cx: &mut Context<Self>) {
+        if self.market_candles.as_ref().map(|series| &series.symbol) == Some(&symbol)
+            && self.chart_symbol.as_deref() == Some(symbol.as_str())
+        {
+            return;
+        }
+        self.chart_symbol = Some(symbol.clone());
+        let _ = self.cmd_tx.send(WorkerCommand::SelectChart { symbol });
+        cx.notify();
+    }
+
+    /// Candles for the selected symbol, drawn with the chart component that ships
     /// with `gpui-kit`, so the app adds no chart dependency.
-    fn market_chart_body(&self, theme: &Theme, lang: Language) -> AnyElement {
+    fn market_chart_body(
+        &mut self,
+        theme: &Theme,
+        lang: Language,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = *theme;
         let Some(series) = self.market_candles.clone() else {
             return empty_state::view(
@@ -2770,6 +2820,56 @@ impl AppView {
         );
         // One label per six candles keeps the axis readable at any length.
         let tick_margin = (series.candles.len() / 6).max(1);
+        let active_symbol = series.symbol.clone();
+        let picker_symbols: Vec<String> = self
+            .market_overview
+            .as_ref()
+            .map(|overview| {
+                overview
+                    .symbols
+                    .iter()
+                    .map(|symbol| symbol.symbol.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut symbol_picker = div().flex().flex_row().flex_wrap().gap(px(6.)).w_full();
+        for (index, symbol) in picker_symbols.iter().enumerate() {
+            let is_active = symbol == &active_symbol;
+            let target = symbol.clone();
+            symbol_picker = symbol_picker.child(
+                div()
+                    .id(("chart-symbol", index))
+                    .role(Role::Button)
+                    .flex_none()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(theme.r(6.))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if is_active {
+                        theme.surface_hover
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(px(11.))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active { theme.text } else { theme.muted })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        this.select_chart_symbol(target.clone(), cx);
+                    }))
+                    .child(symbol.clone()),
+            );
+        }
         let chart = CandlestickChart::new(series.candles.clone())
             .id("market-candles-chart")
             .accessibility_label(SharedString::from(label))
@@ -2790,6 +2890,7 @@ impl AppView {
             .flex_col()
             .gap(px(6.))
             .w_full()
+            .child(symbol_picker)
             .child(
                 div()
                     .text_size(px(11.))
