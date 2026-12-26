@@ -10,6 +10,7 @@ pub mod code_block;
 pub mod color_picker;
 pub mod date_picker;
 pub mod dialog;
+pub mod dropdown_menu;
 pub mod empty_state;
 pub mod file_preview;
 pub mod form;
