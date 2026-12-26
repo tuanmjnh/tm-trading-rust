@@ -96,8 +96,8 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     (
         "chart.zoom_hint",
-        "Scroll inside the chart to zoom in/out",
-        "Cuộn chuột trong biểu đồ để phóng to / thu nhỏ",
+        "Ctrl + Scroll inside the chart to zoom in/out",
+        "Ctrl + Cuộn chuột trong biểu đồ để phóng to / thu nhỏ",
     ),
     (
         "desc.signals",

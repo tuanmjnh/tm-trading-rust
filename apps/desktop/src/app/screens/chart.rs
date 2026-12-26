@@ -44,14 +44,43 @@ impl AppView {
     fn zoom_chart(&mut self, zoom_in: bool, cx: &mut Context<Self>) {
         let current = self.effective_chart_limit();
         let next = if zoom_in {
-            (current as f32 * 0.8).floor() as u32
+            (current as f32 * 0.85).floor() as u32
         } else {
-            (current as f32 * 1.25).ceil() as u32
+            (current as f32 * 1.18).ceil() as u32
         }
         .clamp(15, 500);
-        if next != current {
-            self.select_chart_limit(next, cx);
+        if next == current {
+            return;
         }
+        // Update in memory for instant slicing without blocking the UI thread on disk fsync.
+        self.settings.chart_limit = next;
+        let cached_len = self
+            .market_candles
+            .as_ref()
+            .map(|s| s.candles.len())
+            .unwrap_or(0);
+        // Only hit the API when zooming out beyond the bars already loaded in memory.
+        if !zoom_in && (next as usize) > cached_len {
+            let symbol = self
+                .chart_symbol
+                .clone()
+                .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
+                .or_else(|| {
+                    self.market_overview
+                        .as_ref()
+                        .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
+                });
+            if let Some(symbol) = symbol {
+                let timeframe = self.effective_chart_timeframe();
+                self.chart_symbol = Some(symbol.clone());
+                let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
+                    symbol,
+                    timeframe,
+                    limit: next,
+                });
+            }
+        }
+        cx.notify();
     }
 
     pub(in crate::app) fn select_chart_symbol(&mut self, symbol: String, cx: &mut Context<Self>) {
@@ -464,27 +493,26 @@ impl AppView {
                 .into_any_element();
         };
 
-        let first_open = series
-            .candles
+        let visible_len = series.candles.len().min(active_limit as usize);
+        let visible_start = series.candles.len().saturating_sub(visible_len);
+        let visible_candles: Vec<MarketCandleDto> = series.candles[visible_start..].to_vec();
+        let first_open = visible_candles
             .first()
             .map(|candle| candle.open)
             .unwrap_or_default();
-        let last_close = series
-            .candles
+        let last_close = visible_candles
             .last()
             .map(|candle| candle.close)
             .unwrap_or_default();
-        let series_high = series
-            .candles
+        let series_high = visible_candles
             .iter()
             .map(|candle| candle.high)
             .fold(f64::NEG_INFINITY, f64::max);
-        let series_low = series
-            .candles
+        let series_low = visible_candles
             .iter()
             .map(|candle| candle.low)
             .fold(f64::INFINITY, f64::min);
-        let total_volume: f64 = series.candles.iter().map(|candle| candle.volume).sum();
+        let total_volume: f64 = visible_candles.iter().map(|candle| candle.volume).sum();
         let pct_change = if first_open.abs() > f64::EPSILON {
             Some(((last_close - first_open) / first_open) * 100.0)
         } else {
@@ -545,7 +573,7 @@ impl AppView {
             .child(
                 div()
                     .text_color(theme.muted)
-                    .child(format!("{} bars", series.candles.len())),
+                    .child(format!("{} bars", visible_candles.len())),
             );
 
         let is_daily_or_above = matches!(series.timeframe.as_str(), "1d" | "1D" | "1w" | "1W");
@@ -556,17 +584,17 @@ impl AppView {
             t(lang, "market.chart_title")
         );
         // One label per six candles keeps the axis readable at any length.
-        let tick_margin = (series.candles.len() / 6).max(1);
+        let tick_margin = (visible_candles.len() / 6).max(1);
+        // Exclude bar count from `appear_key` so zooming does not replay the entrance animation.
         let appear_key = format!(
-            "{}:{}:{}:{}",
+            "{}:{}:{}",
             series.symbol,
             series.timeframe,
-            series.candles.len(),
             if is_line_mode { "line" } else { "candle" }
         );
         let mid_price = (series_high + series_low) / 2.0;
         let main_chart: AnyElement = if is_line_mode {
-            LineChart::new(series.candles.clone())
+            LineChart::new(visible_candles.clone())
                 .id("market-line-chart")
                 .accessibility_label(SharedString::from(label.clone()))
                 .x(move |candle: &MarketCandleDto| {
@@ -583,7 +611,7 @@ impl AppView {
                 .appear_key(appear_key.clone())
                 .into_any_element()
         } else {
-            CandlestickChart::new(series.candles.clone())
+            CandlestickChart::new(visible_candles.clone())
                 .id("market-candles-chart")
                 .accessibility_label(SharedString::from(label.clone()))
                 .x(move |candle: &MarketCandleDto| {
@@ -638,7 +666,7 @@ impl AppView {
 
         let bull = theme.success.opacity(0.65);
         let bear = theme.danger.opacity(0.65);
-        let volume_chart = BarChart::new(series.candles.clone())
+        let volume_chart = BarChart::new(visible_candles)
             .id("market-volume-chart")
             .accessibility_label("Volume histogram")
             .band(move |candle: &MarketCandleDto| {
@@ -665,6 +693,9 @@ impl AppView {
             .gap(px(8.))
             .w_full()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _w, cx| {
+                if !event.modifiers.control {
+                    return;
+                }
                 let dy = match event.delta {
                     ScrollDelta::Lines(point) => point.y,
                     ScrollDelta::Pixels(point) => point.y.as_f32(),
