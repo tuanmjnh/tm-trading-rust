@@ -852,6 +852,31 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Xem live API log",
     ),
     (
+        "services_mgr.title",
+        "API & Services Manager",
+        "Quản lý API & dịch vụ",
+    ),
+    (
+        "services_mgr.subtitle",
+        "Right-click a row or press ⋮ to start, stop, or restart individual services.",
+        "Chuột phải vào dòng hoặc bấm ⋮ để bật, tắt hoặc khởi động lại từng dịch vụ.",
+    ),
+    (
+        "services_mgr.open",
+        "Manage API & services",
+        "Quản lý API & dịch vụ",
+    ),
+    (
+        "services_mgr.api_section",
+        "Management API & local stack",
+        "Management API & hệ thống cục bộ",
+    ),
+    (
+        "services_mgr.services_section",
+        "Worker services",
+        "Các dịch vụ worker",
+    ),
+    (
         "diagnostics.tail_agent_log",
         "Tail Agent log",
         "Xem live Agent log",

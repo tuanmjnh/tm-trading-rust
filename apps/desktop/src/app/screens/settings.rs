@@ -324,8 +324,21 @@ impl AppView {
                 div()
                     .flex()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.))
                     .flex_wrap()
+                    .child(
+                        widgets::secondary_button(
+                            "settings-open-services-mgr",
+                            t(lang, "services_mgr.open"),
+                            &theme,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.open_services_manager(cx);
+                            },
+                        )),
+                    )
                     .child(
                         widgets::button(
                             "settings-start-all",

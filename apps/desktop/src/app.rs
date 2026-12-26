@@ -18,7 +18,7 @@ use gpui::{
 use crate::components::icons::Icon;
 use crate::components::input::TextInput;
 use crate::components::theme::Theme;
-use crate::components::{alert, dialog, page_header, slideover, titlebar, widgets};
+use crate::components::{alert, dialog, dropdown_menu, page_header, slideover, titlebar, widgets};
 use crate::i18n::t;
 use crate::services::settings::{Language, Settings, SidebarMode};
 use crate::services::storage::AppPaths;
@@ -187,6 +187,7 @@ enum SlideoverKind {
     Briefing(String),
     Terms,
     Security,
+    ServicesManager,
 }
 
 impl PartialEq for SlideoverKind {
@@ -197,6 +198,7 @@ impl PartialEq for SlideoverKind {
             (SlideoverKind::Briefing(a), SlideoverKind::Briefing(b)) => a == b,
             (SlideoverKind::Terms, SlideoverKind::Terms) => true,
             (SlideoverKind::Security, SlideoverKind::Security) => true,
+            (SlideoverKind::ServicesManager, SlideoverKind::ServicesManager) => true,
             _ => false,
         }
     }
@@ -318,6 +320,8 @@ pub struct AppView {
     auto_start_attempted: bool,
     dialog: Option<ActiveDialog>,
     slideover: Option<SlideoverKind>,
+    open_service_menu: Option<String>,
+    service_menu_pos: Option<gpui::Point<gpui::Pixels>>,
     watchlist_edit_id: Option<String>,
     watchlist_name_input: Entity<TextInput>,
     watchlist_symbols_input: Entity<TextInput>,
@@ -504,6 +508,8 @@ impl AppView {
             auto_start_attempted: false,
             dialog: None,
             slideover: None,
+            open_service_menu: None,
+            service_menu_pos: None,
             watchlist_edit_id: None,
             watchlist_name_input,
             watchlist_symbols_input,
@@ -1040,6 +1046,12 @@ impl AppView {
     }
 
     fn close_top_overlay(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_service_menu.is_some() {
+            self.open_service_menu = None;
+            self.service_menu_pos = None;
+            cx.notify();
+            return;
+        }
         if self.dialog.is_some() {
             self.dialog = None;
         } else if let Some(kind) = self.slideover.take() {
@@ -1059,7 +1071,10 @@ impl AppView {
                     self.briefing_detail = None;
                     self.briefing_detail_error = None;
                 }
-                SlideoverKind::Terms | SlideoverKind::Security => {}
+                SlideoverKind::Terms | SlideoverKind::Security | SlideoverKind::ServicesManager => {
+                    self.open_service_menu = None;
+                    self.service_menu_pos = None;
+                }
             }
         }
         cx.notify();
@@ -1419,6 +1434,13 @@ impl AppView {
         cx.notify();
     }
 
+    pub(in crate::app) fn open_services_manager(&mut self, cx: &mut Context<Self>) {
+        self.open_service_menu = None;
+        self.service_menu_pos = None;
+        self.open_slideover(SlideoverKind::ServicesManager);
+        cx.notify();
+    }
+
     fn open_slideover(&mut self, kind: SlideoverKind) {
         if self.slideover_scroll_kind.as_ref() != Some(&kind) {
             self.slideover_scroll = ScrollHandle::new();
@@ -1721,6 +1743,10 @@ impl Render for AppView {
                     t(lang, "security.title").to_owned(),
                     t(lang, "security").to_owned(),
                 ),
+                SlideoverKind::ServicesManager => (
+                    t(lang, "services_mgr.title").to_owned(),
+                    t(lang, "services_mgr.subtitle").to_owned(),
+                ),
             };
             let body = self.slideover_body(&kind, &theme, cx);
             root = root.child(slideover::panel(
@@ -1738,6 +1764,16 @@ impl Render for AppView {
                 None,
                 self.slideover_scroll.clone(),
             ));
+        }
+
+        if self.open_service_menu.is_some() {
+            root = root.child(dropdown_menu::click_away_backdrop(cx.listener(
+                |this, _: &MouseDownEvent, _w, cx| {
+                    this.open_service_menu = None;
+                    this.service_menu_pos = None;
+                    cx.notify();
+                },
+            )));
         }
 
         root

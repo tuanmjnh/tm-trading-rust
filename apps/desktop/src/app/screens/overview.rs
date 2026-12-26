@@ -120,7 +120,7 @@ impl AppView {
                     &theme,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    this.go_to(Screen::Market, cx);
+                    this.open_services_manager(cx);
                 }))
                 .into_any_element(),
             ),
