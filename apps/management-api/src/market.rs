@@ -171,6 +171,37 @@ pub async fn market_candles(
         .await
         .map_err(ApiError::from)?;
     let now = Utc::now();
+    if candles.is_empty() && timeframe != DEFAULT_TIMEFRAME && timeframe_ms > 60_000 {
+        let factor = (timeframe_ms / 60_000).max(1) as usize;
+        let source_limit = limit.saturating_mul(factor).min(2_000);
+        let base_candles = state
+            .candles
+            .recent(&symbol, DEFAULT_TIMEFRAME, source_limit)
+            .await
+            .map_err(ApiError::from)?;
+        let base_series = candle_series(&base_candles);
+        let aggregated = aggregate_series(&base_series, timeframe_ms, limit);
+        let state_dto = if aggregated.is_empty() {
+            MarketStateDto::Empty
+        } else {
+            let latest_open = aggregated.last().map(|c| c.open_time).unwrap_or(now);
+            let stale_after = chrono::Duration::seconds(stale_after_seconds(timeframe_ms));
+            if now.signed_duration_since(latest_open) > stale_after {
+                MarketStateDto::Stale
+            } else if aggregated.len() < limit {
+                MarketStateDto::Partial
+            } else {
+                MarketStateDto::Ok
+            }
+        };
+        return Ok(Json(MarketCandlesDto {
+            generated_at: now,
+            symbol,
+            timeframe,
+            state: state_dto,
+            candles: aggregated,
+        }));
+    }
     let summary = summarize(
         &symbol,
         &candles,
@@ -186,6 +217,53 @@ pub async fn market_candles(
         state: summary.state,
         candles: candle_series(&candles),
     }))
+}
+
+/// Rolls closed base-timeframe bars (oldest first) into UTC-aligned buckets of
+/// `timeframe_ms`, keeping at most the newest `limit` aggregated bars.
+fn aggregate_series(
+    bars: &[MarketCandleDto],
+    timeframe_ms: i64,
+    limit: usize,
+) -> Vec<MarketCandleDto> {
+    if bars.is_empty() || timeframe_ms <= 0 || limit == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<MarketCandleDto> = Vec::new();
+    let mut current_bucket: Option<i64> = None;
+    for bar in bars {
+        let open_ms = bar.open_time.timestamp_millis();
+        let bucket_ms = open_ms.div_euclid(timeframe_ms) * timeframe_ms;
+        if current_bucket == Some(bucket_ms)
+            && let Some(last) = out.last_mut()
+        {
+            if bar.high > last.high {
+                last.high = bar.high;
+            }
+            if bar.low < last.low {
+                last.low = bar.low;
+            }
+            last.close = bar.close;
+            last.volume += bar.volume;
+        } else {
+            let Some(bucket_time) = DateTime::<Utc>::from_timestamp_millis(bucket_ms) else {
+                continue;
+            };
+            current_bucket = Some(bucket_ms);
+            out.push(MarketCandleDto {
+                open_time: bucket_time,
+                open: bar.open,
+                high: bar.high,
+                low: bar.low,
+                close: bar.close,
+                volume: bar.volume,
+            });
+        }
+    }
+    if out.len() > limit {
+        out.drain(0..(out.len() - limit));
+    }
+    out
 }
 
 /// The repository returns newest first; a chart reads left to right, so the series
@@ -1163,5 +1241,58 @@ mod tests {
             now,
         );
         assert_eq!(overall_state(&[old]), MarketStateDto::Stale);
+    }
+
+    fn dto(
+        open_ms: i64,
+        open: f64,
+        high: f64,
+        low: f64,
+        close: f64,
+        volume: f64,
+    ) -> MarketCandleDto {
+        MarketCandleDto {
+            open_time: DateTime::<Utc>::from_timestamp_millis(open_ms).expect("valid ts"),
+            open,
+            high,
+            low,
+            close,
+            volume,
+        }
+    }
+
+    #[test]
+    fn aggregates_1m_bars_into_5m_utc_buckets() {
+        let bars = vec![
+            dto(0, 100.0, 105.0, 99.0, 102.0, 10.0),
+            dto(60_000, 102.0, 108.0, 101.0, 107.0, 20.0),
+            dto(240_000, 107.0, 107.5, 98.0, 104.0, 15.0),
+            dto(300_000, 104.0, 110.0, 103.0, 109.0, 5.0),
+        ];
+        let agg = aggregate_series(&bars, 300_000, 10);
+        assert_eq!(agg.len(), 2);
+        assert_eq!(agg[0].open_time.timestamp_millis(), 0);
+        assert_eq!(agg[0].open, 100.0);
+        assert_eq!(agg[0].high, 108.0);
+        assert_eq!(agg[0].low, 98.0);
+        assert_eq!(agg[0].close, 104.0);
+        assert_eq!(agg[0].volume, 45.0);
+        assert_eq!(agg[1].open_time.timestamp_millis(), 300_000);
+        assert_eq!(agg[1].open, 104.0);
+        assert_eq!(agg[1].close, 109.0);
+        assert_eq!(agg[1].volume, 5.0);
+    }
+
+    #[test]
+    fn aggregate_respects_limit_and_keeps_oldest_first() {
+        let bars = vec![
+            dto(0, 1.0, 2.0, 1.0, 2.0, 1.0),
+            dto(300_000, 2.0, 3.0, 2.0, 3.0, 2.0),
+            dto(600_000, 3.0, 4.0, 3.0, 4.0, 3.0),
+        ];
+        let agg = aggregate_series(&bars, 300_000, 2);
+        assert_eq!(agg.len(), 2);
+        assert_eq!(agg[0].open_time.timestamp_millis(), 300_000);
+        assert_eq!(agg[1].open_time.timestamp_millis(), 600_000);
     }
 }
