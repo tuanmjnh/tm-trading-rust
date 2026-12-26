@@ -73,6 +73,10 @@ pub(super) enum WorkerCommand {
         timeframe: String,
         limit: u32,
     },
+    SetSignalsFilter {
+        timeframe: String,
+        limit: u32,
+    },
 }
 
 pub(super) enum WorkerUpdate {
@@ -158,6 +162,8 @@ pub(super) fn spawn_worker(
                 let mut chart_symbol: Option<String> = None;
                 let mut chart_timeframe: String = "1m".to_owned();
                 let mut chart_limit: u32 = 60;
+                let mut signals_timeframe: String = "15m".to_owned();
+                let mut signals_limit: usize = 50;
                 loop {
                     while let Ok(command) = cmd_rx.try_recv() {
                         match command {
@@ -325,6 +331,28 @@ pub(super) fn spawn_worker(
                                             chart_limit as usize,
                                         )
                                         .await
+                                        .map_err(|e| e.to_string()),
+                                ));
+                            }
+                            WorkerCommand::SetSignalsFilter { timeframe, limit } => {
+                                signals_timeframe = timeframe;
+                                signals_limit = limit.clamp(1, 200) as usize;
+                                let tf_filter =
+                                    if signals_timeframe.is_empty() || signals_timeframe == "all" {
+                                        None
+                                    } else {
+                                        Some(signals_timeframe.clone())
+                                    };
+                                let query = ResearchEventQueryDto {
+                                    timeframe: tf_filter,
+                                    limit: Some(signals_limit),
+                                    ..ResearchEventQueryDto::default()
+                                };
+                                let _ = upd_tx.send(WorkerUpdate::ResearchList(
+                                    client
+                                        .list_research_events(&query)
+                                        .await
+                                        .map(|list| list.events)
                                         .map_err(|e| e.to_string()),
                                 ));
                             }
@@ -526,8 +554,14 @@ pub(super) fn spawn_worker(
                         ));
                     }
 
+                    let signals_tf = if signals_timeframe.is_empty() || signals_timeframe == "all" {
+                        None
+                    } else {
+                        Some(signals_timeframe.clone())
+                    };
                     let research_query = ResearchEventQueryDto {
-                        limit: Some(25),
+                        timeframe: signals_tf,
+                        limit: Some(signals_limit),
                         ..ResearchEventQueryDto::default()
                     };
                     let _ = upd_tx.send(WorkerUpdate::ResearchList(

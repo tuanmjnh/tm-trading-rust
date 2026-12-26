@@ -223,6 +223,8 @@ pub struct Settings {
     pub chart_timeframe: String,
     pub chart_limit: u32,
     pub chart_mode: String,
+    pub signals_timeframe: String,
+    pub signals_limit: u32,
 }
 
 impl Default for Settings {
@@ -257,6 +259,8 @@ impl Default for Settings {
             chart_timeframe: "1m".to_string(),
             chart_limit: 60,
             chart_mode: "candlestick".to_string(),
+            signals_timeframe: "15m".to_string(),
+            signals_limit: 50,
         }
     }
 }

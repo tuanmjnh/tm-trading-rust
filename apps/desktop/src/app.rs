@@ -383,6 +383,19 @@ impl AppView {
         let default_symbols = parse_symbols(&symbols_raw);
         let (cmd_tx, cmd_rx) = unbounded();
         let upd_rx = spawn_worker(api_url, token, default_symbols, cmd_rx);
+        let initial_signals_tf = if settings.signals_timeframe.trim().is_empty() {
+            "15m".to_owned()
+        } else {
+            settings.signals_timeframe.trim().to_ascii_lowercase()
+        };
+        let _ = cmd_tx.send(WorkerCommand::SetSignalsFilter {
+            timeframe: initial_signals_tf,
+            limit: if settings.signals_limit == 0 {
+                50
+            } else {
+                settings.signals_limit.clamp(1, 200)
+            },
+        });
 
         let new_input = |placeholder: &str, cx: &mut Context<Self>| {
             cx.new(|cx| TextInput::new(placeholder.to_owned(), theme, cx))
