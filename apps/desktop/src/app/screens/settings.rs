@@ -5,7 +5,9 @@ use super::super::{AppView, ToastKind};
 use crate::components::theme::Theme;
 use crate::components::widgets;
 use crate::i18n::t;
-use crate::services::settings::{ACCENT_PRESETS, AppStyle, Language, SidebarMode, ThemeMode};
+use crate::services::settings::{
+    ACCENT_PRESETS, AppStyle, Language, PowerShellMode, SidebarMode, ThemeMode,
+};
 
 impl AppView {
     pub(in crate::app) fn settings_screen(
@@ -237,6 +239,48 @@ impl AppView {
             );
             cx.notify();
         }));
+        let hide_console = self.settings.hide_console;
+        let hide_console_btn = if hide_console {
+            widgets::button("settings-hide-console", t(lang, "common.on"), &theme)
+        } else {
+            widgets::secondary_button("settings-hide-console", t(lang, "common.off"), &theme)
+        }
+        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+            this.settings.hide_console = !this.settings.hide_console;
+            this.persist_settings();
+            this.push_toast(
+                ToastKind::Success,
+                t(this.settings.language, "toast.settings_saved"),
+            );
+            cx.notify();
+        }));
+        let mut ps_row = div().flex().items_center().gap(px(8.)).flex_wrap();
+        for (index, mode) in PowerShellMode::ALL.into_iter().enumerate() {
+            let selected = self.settings.powershell_mode == mode;
+            let key = match mode {
+                PowerShellMode::Auto => "shell.auto",
+                PowerShellMode::Pwsh => "shell.pwsh",
+                PowerShellMode::WindowsPowerShell => "shell.win_ps",
+            };
+            let btn = if selected {
+                widgets::button(("settings-ps", index), t(lang, key), &theme)
+            } else {
+                widgets::secondary_button(("settings-ps-off", index), t(lang, key), &theme)
+            };
+            ps_row = ps_row.child(btn.on_click(cx.listener(
+                move |this, _: &ClickEvent, _w, cx| {
+                    if this.settings.powershell_mode != mode {
+                        this.settings.powershell_mode = mode;
+                        this.persist_settings();
+                        this.push_toast(
+                            ToastKind::Success,
+                            t(this.settings.language, "toast.settings_saved"),
+                        );
+                        cx.notify();
+                    }
+                },
+            )));
+        }
         let mut stack_body = div()
             .flex()
             .flex_col()
@@ -252,6 +296,28 @@ impl AppView {
                     .text_size(px(11.))
                     .text_color(theme.muted)
                     .child(t(lang, "settings.auto_start_hint")),
+            )
+            .child(setting_row(
+                &theme,
+                t(lang, "settings.hide_console"),
+                hide_console_btn.into_any_element(),
+            ))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(t(lang, "settings.hide_console_hint")),
+            )
+            .child(setting_row(
+                &theme,
+                t(lang, "settings.powershell"),
+                ps_row.into_any_element(),
+            ))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(t(lang, "settings.powershell_hint")),
             );
         if is_loopback {
             stack_body = stack_body.child(

@@ -1,6 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::services::settings::PowerShellMode;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Returns true when `api_url` targets the local loopback interface.
 ///
 /// Local start/stop scripts are only allowed to manage a loopback stack so a
@@ -55,7 +60,76 @@ fn find_scripts_dir() -> Option<PathBuf> {
     None
 }
 
-fn spawn_script(script_name: &str, args: &[&str]) -> Result<(), String> {
+#[cfg(target_os = "windows")]
+fn find_via_where(exe: &str) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let out = Command::new("where")
+        .arg(exe)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| PathBuf::from(line.trim()))
+        .find(|path| path.is_file())
+}
+
+#[cfg(target_os = "windows")]
+fn detect_pwsh() -> Option<PathBuf> {
+    for candidate in [
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        r"C:\Program Files\PowerShell\7-preview\pwsh.exe",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    find_via_where("pwsh.exe")
+}
+
+#[cfg(target_os = "windows")]
+fn detect_windows_powershell() -> Option<PathBuf> {
+    for candidate in [
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r"C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    find_via_where("powershell.exe")
+}
+
+/// Resolves the PowerShell executable according to the user's preference.
+///
+/// Mirrors `tm-system-manager`'s `Auto` behavior by preferring PowerShell 7
+/// (`pwsh.exe`) for UTF-8 handling and falling back to Windows PowerShell 5.1.
+#[cfg(target_os = "windows")]
+pub fn resolve_powershell(mode: PowerShellMode) -> Result<PathBuf, String> {
+    match mode {
+        PowerShellMode::Auto => detect_pwsh()
+            .or_else(detect_windows_powershell)
+            .ok_or_else(|| "Neither pwsh.exe nor powershell.exe was found".to_owned()),
+        PowerShellMode::Pwsh => detect_pwsh().ok_or_else(|| {
+            "PowerShell 7 (pwsh.exe) is not installed; switch to Auto or Windows PowerShell 5.1."
+                .to_owned()
+        }),
+        PowerShellMode::WindowsPowerShell => detect_windows_powershell()
+            .ok_or_else(|| "Windows PowerShell 5.1 (powershell.exe) was not found".to_owned()),
+    }
+}
+
+fn spawn_script(
+    script_name: &str,
+    args: &[&str],
+    hide_console: bool,
+    powershell_mode: PowerShellMode,
+) -> Result<(), String> {
     let scripts_dir = find_scripts_dir().ok_or_else(|| {
         format!("Could not locate scripts/{script_name} next to workspace or app")
     })?;
@@ -64,29 +138,44 @@ fn spawn_script(script_name: &str, args: &[&str]) -> Result<(), String> {
         return Err(format!("Script not found: {}", script_path.display()));
     }
 
-    let mut command = if cfg!(windows) {
-        let mut cmd = Command::new("powershell.exe");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let shell = resolve_powershell(powershell_mode)?;
+        let window_style = if hide_console { "Hidden" } else { "Normal" };
+        let mut cmd = Command::new(shell);
         cmd.args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-WindowStyle",
-            "Hidden",
+            window_style,
             "-File",
         ])
         .arg(&script_path)
         .args(args);
+        if hide_console {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         cmd
-    } else {
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let mut command = {
+        let _ = (hide_console, powershell_mode);
         let mut cmd = Command::new("sh");
         cmd.arg(&script_path).args(args);
         cmd
     };
 
+    if hide_console {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+
     command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
         .map_err(|err| format!("Failed to spawn {script_name}: {err}"))
@@ -94,21 +183,34 @@ fn spawn_script(script_name: &str, args: &[&str]) -> Result<(), String> {
 
 /// Launches the local Management API, Host Agent, and enabled workers without
 /// opening a second Desktop window.
-pub fn start_local_stack() -> Result<(), String> {
+pub fn start_local_stack(
+    hide_console: bool,
+    powershell_mode: PowerShellMode,
+) -> Result<(), String> {
     if cfg!(windows) {
-        spawn_script("start-all-services.ps1", &["-NoDesktop"])
+        spawn_script(
+            "start-all-services.ps1",
+            &["-NoDesktop"],
+            hide_console,
+            powershell_mode,
+        )
     } else {
-        spawn_script("start-all-services.sh", &["--no-desktop"])
+        spawn_script(
+            "start-all-services.sh",
+            &["--no-desktop"],
+            hide_console,
+            powershell_mode,
+        )
     }
 }
 
 /// Stops the local Host Agent, workers, and Management API using the canonical
 /// lifecycle script.
-pub fn stop_local_stack() -> Result<(), String> {
+pub fn stop_local_stack(hide_console: bool, powershell_mode: PowerShellMode) -> Result<(), String> {
     if cfg!(windows) {
-        spawn_script("stop-all-services.ps1", &[])
+        spawn_script("stop-all-services.ps1", &[], hide_console, powershell_mode)
     } else {
-        spawn_script("stop-all-services.sh", &[])
+        spawn_script("stop-all-services.sh", &[], hide_console, powershell_mode)
     }
 }
 

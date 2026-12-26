@@ -145,6 +145,23 @@ impl Default for UpdateSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
+pub enum PowerShellMode {
+    #[default]
+    Auto,
+    Pwsh,
+    WindowsPowerShell,
+}
+
+impl PowerShellMode {
+    pub const ALL: [PowerShellMode; 3] = [
+        PowerShellMode::Auto,
+        PowerShellMode::Pwsh,
+        PowerShellMode::WindowsPowerShell,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
 pub enum SidebarMode {
     #[default]
     Expanded,
@@ -199,6 +216,8 @@ pub struct Settings {
     pub trusted_public_key: String,
     pub ask_before_install: bool,
     pub auto_start_backend: bool,
+    pub hide_console: bool,
+    pub powershell_mode: PowerShellMode,
     pub api_url: String,
     pub market_symbols: String,
 }
@@ -228,6 +247,8 @@ impl Default for Settings {
                 .to_string(),
             ask_before_install: true,
             auto_start_backend: false,
+            hide_console: true,
+            powershell_mode: PowerShellMode::Auto,
             api_url: "http://127.0.0.1:8787".to_string(),
             market_symbols: "BTCUSDT,ETHUSDT,SOLUSDT".to_string(),
         }

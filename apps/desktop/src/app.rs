@@ -607,7 +607,10 @@ impl AppView {
                         self.auto_start_attempted = true;
                         let api_url = self.current_api_url();
                         if crate::services::local_stack::is_loopback_api_url(&api_url) {
-                            match crate::services::local_stack::start_local_stack() {
+                            match crate::services::local_stack::start_local_stack(
+                                self.settings.hide_console,
+                                self.settings.powershell_mode,
+                            ) {
                                 Ok(()) => self.push_toast(
                                     ToastKind::Info,
                                     t(self.settings.language, "settings.stack_starting"),
@@ -1139,7 +1142,10 @@ impl AppView {
             cx.notify();
             return;
         }
-        match crate::services::local_stack::start_local_stack() {
+        match crate::services::local_stack::start_local_stack(
+            self.settings.hide_console,
+            self.settings.powershell_mode,
+        ) {
             Ok(()) => {
                 self.auto_start_attempted = true;
                 self.push_toast(ToastKind::Info, t(lang, "settings.stack_starting"));
@@ -1209,7 +1215,10 @@ impl AppView {
             }
             DialogKind::StopLocalStack => {
                 let lang = self.settings.language;
-                match crate::services::local_stack::stop_local_stack() {
+                match crate::services::local_stack::stop_local_stack(
+                    self.settings.hide_console,
+                    self.settings.powershell_mode,
+                ) {
                     Ok(()) => self.push_toast(ToastKind::Info, t(lang, "settings.stack_stopping")),
                     Err(err) => self.push_toast(ToastKind::Danger, err),
                 }
