@@ -138,6 +138,7 @@ The notification cadence variables are validated by name: a non-numeric or zero 
 | `TM_TRADING_DESKTOP_DATA_DIR` | Path | `<exe_dir>/data/desktop` | Directory for the Desktop `startup.log` report. Saved preferences (theme, style, accent, language, sidebar mode, window placement) live in `settings.json` under the OS app-config directory resolved through `directories`. |
 | `TM_TRADING_MARKET_SYMBOLS` | Comma-separated | `BTCUSDT,ETHUSDT,SOLUSDT` | Fallback symbols the Desktop market panel uses while no watchlist is stored. At most 50. |
 | `TM_TRADING_BINANCE_FUTURES_URL` | URL | Binance public futures base URL | Override for the futures ticker route used by the API market endpoints. |
+| `TM_UPDATE_PUBLIC_KEY` | Hex string (64 chars) | Embedded default key | Optional build-time override (`option_env!`) for the Ed25519 public key used to verify updates in `apps/desktop/src/services/trusted_key.rs`. Private keys must never be committed or embedded. |
 
 Every value above is read through `tm_trading_config::CombinedSource`, so a `.env` file at the repository root or next to the binary applies. A malformed `.env` does not stop the Desktop window: the run continues on the process environment plus safe defaults and reports the failure in the log, in `startup.log` inside the data directory, and in an in-app banner. `RUST_LOG` is the exception — `tracing_subscriber` reads it from the process environment, so launcher scripts export the file's values rather than relying on the reader.
 

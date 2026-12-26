@@ -268,7 +268,7 @@ The Agent now captures heartbeat timestamps, bounded log tails, exit codes, rest
 
 ## 8. Phase checklist
 
-- [x] Pin Rust 1.99.1 with rustfmt and Clippy.
+- [x] Pin Rust 1.100.1 with rustfmt and Clippy.
 - [x] Create the Cargo workspace and commit `Cargo.lock`.
 - [x] Add domain, contracts, config, observability, and storage crates.
 - [x] Define API versioning and the stable error model.

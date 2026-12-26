@@ -6,7 +6,7 @@
     Packaged and local entry point for starting all TM Trading services in
     deterministic order:
       1. Load and validate configuration from .env using canonical loader.
-      2. Run preflight checks (binaries, directories, WebView2, MongoDB).
+      2. Run preflight checks (binaries, directories, GPUI desktop renderer, MongoDB).
       3. Start Management API with TM_TRADING_STORE=mongodb.
       4. Wait for GET /api/v1/health to return HTTP 200.
       5. Start Host Agent with --api-url <url> --start all.

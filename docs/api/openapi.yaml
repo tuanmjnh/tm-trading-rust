@@ -1185,6 +1185,62 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+  /api/v1/market/candles:
+    get:
+      tags:
+      - Market
+      operationId: market_candles
+      parameters:
+      - name: symbol
+        in: query
+        description: One symbol, such as BTCUSDT
+        required: true
+        schema:
+          type: string
+      - name: timeframe
+        in: query
+        description: Closed-candle timeframe, default 1m
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: Candles to return, 1 to 500, default 60, oldest first
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          description: Closed candles for the chart, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketCandlesDto'
+        '401':
+          description: Missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Missing capability
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Unsupported timeframe or an out-of-range request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
   /api/v1/market/intelligence:
     get:
       tags:
@@ -3666,6 +3722,60 @@ components:
         value:
           type: number
           format: double
+    MarketCandleDto:
+      type: object
+      description: One closed candle in a series.
+      required:
+      - open_time
+      - open
+      - high
+      - low
+      - close
+      - volume
+      properties:
+        close:
+          type: number
+          format: double
+        high:
+          type: number
+          format: double
+        low:
+          type: number
+          format: double
+        open:
+          type: number
+          format: double
+        open_time:
+          type: string
+          format: date-time
+        volume:
+          type: number
+          format: double
+    MarketCandlesDto:
+      type: object
+      description: |-
+        Closed candles for one symbol and timeframe, oldest first so a chart can draw
+        it in reading order.
+      required:
+      - generated_at
+      - symbol
+      - timeframe
+      - state
+      - candles
+      properties:
+        candles:
+          type: array
+          items:
+            $ref: '#/components/schemas/MarketCandleDto'
+        generated_at:
+          type: string
+          format: date-time
+        state:
+          $ref: '#/components/schemas/MarketStateDto'
+        symbol:
+          type: string
+        timeframe:
+          type: string
     MarketFundingDto:
       type: object
       description: Market funding rates response including snapshot and extreme funding rates.

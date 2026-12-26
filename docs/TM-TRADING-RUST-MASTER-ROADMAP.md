@@ -39,7 +39,7 @@ This document is intended to be sufficient for an AI coding agent to plan and im
 |---|---|
 | Project name | `tm-trading-rust` |
 | First release platform | Windows 10/11 x64 Desktop |
-| Desktop UI framework | Dioxus Desktop 0.7.x |
+| Desktop UI framework | GPUI 0.3 via `gpui-kit` 1.1.0 (migrated from Dioxus Desktop 0.7.x on 2026-12-22) |
 | Future Web UI | Dioxus Web / WebAssembly using shared UI/domain code where supported |
 | Backend framework | Axum 0.8.x |
 | Async runtime | Tokio |
