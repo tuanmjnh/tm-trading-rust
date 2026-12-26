@@ -1,9 +1,30 @@
 #![allow(clippy::collapsible_if)]
 
 use directories::{ProjectDirs, UserDirs};
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
+
+/// Writes `bytes` to `path` atomically via a sibling temporary file and rename.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let tmp_name = format!(
+        ".{}.tmp-{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+        std::process::id()
+    );
+    let tmp_path = parent.join(tmp_name);
+    let mut file = File::create(&tmp_path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp_path, path)
+}
 
 /// App subfolder inside the user's Downloads directory.
 pub const DOWNLOADS_SUBFOLDER: &str = "TM Trading Desktop";

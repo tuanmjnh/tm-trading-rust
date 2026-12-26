@@ -49,13 +49,10 @@ impl WindowState {
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let mut bytes = serde_json::to_vec_pretty(self)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         bytes.push(b'\n');
-        fs::write(path, bytes)
+        super::storage::write_atomic(path, &bytes)
     }
 
     /// Snapshot the current window. While maximized, keep the last restore
