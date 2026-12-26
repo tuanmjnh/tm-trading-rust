@@ -342,16 +342,41 @@ pub fn render(
                             None,
                             |window| window.minimize_window(),
                         ))
-                        .child(window_control_button(
-                            "window-maximize",
-                            maximize_icon,
-                            maximize_label,
-                            &theme,
-                            false,
-                            theme.muted,
-                            None,
-                            |window| window.zoom_window(),
-                        ))
+                        .child({
+                            #[cfg(target_os = "windows")]
+                            {
+                                // GPUI 0.3 `zoom_window()` only sends `SW_MAXIMIZE` on Windows.
+                                // Using `WindowControlArea::Max` lets Windows handle `HTMAXBUTTON`
+                                // so maximize/restore toggles natively without unsafe code.
+                                div()
+                                    .id("window-maximize")
+                                    .role(gpui::Role::Button)
+                                    .aria_label(maximize_label)
+                                    .w(px(46.))
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .window_control_area(WindowControlArea::Max)
+                                    .hover(move |style| style.bg(theme.surface_hover))
+                                    .child(icon(maximize_icon, 14., theme.muted))
+                                    .into_any_element()
+                            }
+                            #[cfg(not(target_os = "windows"))]
+                            {
+                                window_control_button(
+                                    "window-maximize",
+                                    maximize_icon,
+                                    maximize_label,
+                                    &theme,
+                                    false,
+                                    theme.muted,
+                                    None,
+                                    |window| window.zoom_window(),
+                                )
+                            }
+                        })
                         .child(window_control_button(
                             "window-close",
                             Icon::X,

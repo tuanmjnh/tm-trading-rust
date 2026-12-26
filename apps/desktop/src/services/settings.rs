@@ -220,6 +220,8 @@ pub struct Settings {
     pub powershell_mode: PowerShellMode,
     pub api_url: String,
     pub market_symbols: String,
+    pub chart_timeframe: String,
+    pub chart_limit: u32,
 }
 
 impl Default for Settings {
@@ -251,6 +253,8 @@ impl Default for Settings {
             powershell_mode: PowerShellMode::Auto,
             api_url: "http://127.0.0.1:8787".to_string(),
             market_symbols: "BTCUSDT,ETHUSDT,SOLUSDT".to_string(),
+            chart_timeframe: "1m".to_string(),
+            chart_limit: 60,
         }
     }
 }

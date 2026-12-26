@@ -70,6 +70,8 @@ pub(super) enum WorkerCommand {
     GenerateSupportBundle,
     SelectChart {
         symbol: String,
+        timeframe: String,
+        limit: u32,
     },
 }
 
@@ -152,9 +154,10 @@ pub(super) fn spawn_worker(
                 };
                 let mut tick: u64 = 0;
                 let mut pending_operation: Option<String> = None;
-                // Symbol picked on the market screen; the chart follows it until the
-                // user picks another one.
+                // Symbol, timeframe, and bar depth picked on the market screen.
                 let mut chart_symbol: Option<String> = None;
+                let mut chart_timeframe: String = "1m".to_owned();
+                let mut chart_limit: u32 = 60;
                 loop {
                     while let Ok(command) = cmd_rx.try_recv() {
                         match command {
@@ -306,11 +309,21 @@ pub(super) fn spawn_worker(
                                     }
                                 }
                             }
-                            WorkerCommand::SelectChart { symbol } => {
+                            WorkerCommand::SelectChart {
+                                symbol,
+                                timeframe,
+                                limit,
+                            } => {
                                 chart_symbol = Some(symbol.clone());
+                                chart_timeframe = timeframe.clone();
+                                chart_limit = limit.clamp(1, 500);
                                 let _ = upd_tx.send(WorkerUpdate::MarketCandles(
                                     client
-                                        .market_candles(&symbol, "1m", 60)
+                                        .market_candles(
+                                            &symbol,
+                                            &chart_timeframe,
+                                            chart_limit as usize,
+                                        )
                                         .await
                                         .map_err(|e| e.to_string()),
                                 ));
@@ -507,7 +520,7 @@ pub(super) fn spawn_worker(
                     if let Some(symbol) = chart_target {
                         let _ = upd_tx.send(WorkerUpdate::MarketCandles(
                             client
-                                .market_candles(&symbol, "1m", 60)
+                                .market_candles(&symbol, &chart_timeframe, chart_limit as usize)
                                 .await
                                 .map_err(|e| e.to_string()),
                         ));

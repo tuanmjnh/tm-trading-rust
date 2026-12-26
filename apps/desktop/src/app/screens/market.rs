@@ -154,80 +154,104 @@ impl AppView {
         body.into_any_element()
     }
 
-    /// Shows the candles of the symbol the user picked on the market screen.
+    /// Shows the candles of the symbol, timeframe, and bar depth picked on the market screen.
     fn select_chart_symbol(&mut self, symbol: String, cx: &mut Context<Self>) {
-        if self.market_candles.as_ref().map(|series| &series.symbol) == Some(&symbol)
-            && self.chart_symbol.as_deref() == Some(symbol.as_str())
-        {
-            return;
-        }
+        let timeframe = self.effective_chart_timeframe();
+        let limit = self.effective_chart_limit();
         self.chart_symbol = Some(symbol.clone());
-        let _ = self.cmd_tx.send(WorkerCommand::SelectChart { symbol });
+        let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
+            symbol,
+            timeframe,
+            limit,
+        });
         cx.notify();
     }
 
+    fn select_chart_timeframe(&mut self, timeframe: String, cx: &mut Context<Self>) {
+        let symbol = self
+            .chart_symbol
+            .clone()
+            .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
+            .or_else(|| {
+                self.market_overview
+                    .as_ref()
+                    .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
+            });
+        self.settings.chart_timeframe = timeframe.clone();
+        self.persist_settings();
+        if let Some(symbol) = symbol {
+            let limit = self.effective_chart_limit();
+            self.chart_symbol = Some(symbol.clone());
+            let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
+                symbol,
+                timeframe,
+                limit,
+            });
+        }
+        cx.notify();
+    }
+
+    fn select_chart_limit(&mut self, limit: u32, cx: &mut Context<Self>) {
+        let symbol = self
+            .chart_symbol
+            .clone()
+            .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
+            .or_else(|| {
+                self.market_overview
+                    .as_ref()
+                    .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
+            });
+        self.settings.chart_limit = limit.clamp(1, 500);
+        self.persist_settings();
+        if let Some(symbol) = symbol {
+            let timeframe = self.effective_chart_timeframe();
+            self.chart_symbol = Some(symbol.clone());
+            let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
+                symbol,
+                timeframe,
+                limit: self.settings.chart_limit,
+            });
+        }
+        cx.notify();
+    }
+
+    fn effective_chart_timeframe(&self) -> String {
+        let tf = self.settings.chart_timeframe.trim();
+        if tf.is_empty() {
+            "1m".to_owned()
+        } else {
+            tf.to_owned()
+        }
+    }
+
+    fn effective_chart_limit(&self) -> u32 {
+        if self.settings.chart_limit == 0 {
+            60
+        } else {
+            self.settings.chart_limit.clamp(1, 500)
+        }
+    }
+
     /// Candles for the selected symbol, drawn with the chart component that ships
-    /// with `gpui-kit`, so the app adds no chart dependency.
+    /// with `gpui-kit`, with TradingView-style timeframe, depth, and OHLCV header controls.
     fn market_chart_body(
         &mut self,
         theme: &Theme,
         lang: Language,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const TIMEFRAMES: [&str; 8] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
+        const LIMITS: [u32; 4] = [30, 60, 120, 240];
+
         let theme = *theme;
-        let Some(series) = self.market_candles.clone() else {
-            return empty_state::view(
-                Icon::Globe,
-                t(lang, "market.chart_empty"),
-                t(lang, "market.chart_hint"),
-                None,
-                &theme,
-            )
-            .into_any_element();
-        };
-        if series.candles.is_empty() {
-            return empty_state::view(
-                Icon::Globe,
-                t(lang, "market.chart_empty"),
-                t(lang, "market.chart_hint"),
-                None,
-                &theme,
-            )
-            .into_any_element();
-        }
-        let label = format!(
-            "{} {} — {}",
-            series.symbol,
-            series.timeframe,
-            t(lang, "market.chart_title")
-        );
-        // The chart draws no price axis, so the visible range is stated in text next
-        // to it; the hover tooltip gives the open, high, low and close of one candle.
-        let series_high = series
-            .candles
-            .iter()
-            .map(|candle| candle.high)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let series_low = series
-            .candles
-            .iter()
-            .map(|candle| candle.low)
-            .fold(f64::INFINITY, f64::min);
-        let last_close = series
-            .candles
-            .last()
-            .map(|candle| candle.close)
+        let active_tf = self.effective_chart_timeframe();
+        let active_limit = self.effective_chart_limit();
+        let active_symbol = self
+            .chart_symbol
+            .clone()
+            .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
             .unwrap_or_default();
-        let range_line = format!(
-            "{} — H {} · L {} · {}",
-            format_number(Some(last_close)),
-            format_number(Some(series_high)),
-            format_number(Some(series_low)),
-            t(lang, "market.chart_last")
-        );
-        // One label per six candles keeps the axis readable at any length.
-        let tick_margin = (series.candles.len() / 6).max(1);
-        let active_symbol = series.symbol.clone();
+
         let picker_symbols: Vec<String> = self
             .market_overview
             .as_ref()
@@ -239,7 +263,8 @@ impl AppView {
                     .collect()
             })
             .unwrap_or_default();
-        let mut symbol_picker = div().flex().flex_row().flex_wrap().gap(px(6.)).w_full();
+
+        let mut symbol_picker = div().flex().flex_row().flex_wrap().gap(px(6.));
         for (index, symbol) in picker_symbols.iter().enumerate() {
             let is_active = symbol == &active_symbol;
             let target = symbol.clone();
@@ -277,11 +302,234 @@ impl AppView {
                     .child(symbol.clone()),
             );
         }
+
+        let mut tf_picker = div().flex().flex_row().flex_wrap().gap(px(4.));
+        for (index, tf) in TIMEFRAMES.into_iter().enumerate() {
+            let is_active = active_tf == tf;
+            let target = tf.to_owned();
+            tf_picker = tf_picker.child(
+                div()
+                    .id(("chart-tf", index))
+                    .role(Role::Button)
+                    .flex_none()
+                    .px(px(7.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if is_active {
+                        theme.accent
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(px(11.))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active {
+                        gpui::white()
+                    } else {
+                        theme.muted
+                    })
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        if is_active {
+                            style
+                        } else {
+                            style.bg(theme.surface_hover)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        this.select_chart_timeframe(target.clone(), cx);
+                    }))
+                    .child(tf),
+            );
+        }
+
+        let mut limit_picker = div().flex().flex_row().gap(px(4.));
+        for (index, limit) in LIMITS.into_iter().enumerate() {
+            let is_active = active_limit == limit;
+            limit_picker = limit_picker.child(
+                div()
+                    .id(("chart-limit", index))
+                    .role(Role::Button)
+                    .flex_none()
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if is_active {
+                        theme.surface_hover
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(px(10.))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active { theme.text } else { theme.muted })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        this.select_chart_limit(limit, cx);
+                    }))
+                    .child(format!("{limit}")),
+            );
+        }
+
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .w_full()
+            .child(symbol_picker)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(tf_picker)
+                    .child(limit_picker),
+            );
+
+        let Some(series) = self
+            .market_candles
+            .clone()
+            .filter(|s| !s.candles.is_empty())
+        else {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .w_full()
+                .child(toolbar)
+                .child(empty_state::view(
+                    Icon::Globe,
+                    t(lang, "market.chart_empty"),
+                    t(lang, "market.chart_hint"),
+                    None,
+                    &theme,
+                ))
+                .into_any_element();
+        };
+
+        let first_open = series
+            .candles
+            .first()
+            .map(|candle| candle.open)
+            .unwrap_or_default();
+        let last_close = series
+            .candles
+            .last()
+            .map(|candle| candle.close)
+            .unwrap_or_default();
+        let series_high = series
+            .candles
+            .iter()
+            .map(|candle| candle.high)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let series_low = series
+            .candles
+            .iter()
+            .map(|candle| candle.low)
+            .fold(f64::INFINITY, f64::min);
+        let total_volume: f64 = series.candles.iter().map(|candle| candle.volume).sum();
+        let pct_change = if first_open.abs() > f64::EPSILON {
+            Some(((last_close - first_open) / first_open) * 100.0)
+        } else {
+            None
+        };
+        let is_up = last_close >= first_open;
+        let price_color = if is_up { theme.success } else { theme.danger };
+
+        let ohlcv_strip = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(14.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(theme.r(6.))
+            .bg(theme.surface_hover.opacity(0.5))
+            .text_size(px(11.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(format!("{} · {}", series.symbol, series.timeframe)),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(price_color)
+                    .child(format_number(Some(last_close))),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(price_color)
+                    .child(format_percent(pct_change)),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format!("O {}", format_number(Some(first_open)))),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format!("H {}", format_number(Some(series_high)))),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format!("L {}", format_number(Some(series_low)))),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format!("V {:.2}", total_volume)),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format!("{} bars", series.candles.len())),
+            );
+
+        let is_daily_or_above = matches!(series.timeframe.as_str(), "1d" | "1D" | "1w" | "1W");
+        let label = format!(
+            "{} {} — {}",
+            series.symbol,
+            series.timeframe,
+            t(lang, "market.chart_title")
+        );
+        // One label per six candles keeps the axis readable at any length.
+        let tick_margin = (series.candles.len() / 6).max(1);
         let chart = CandlestickChart::new(series.candles.clone())
             .id("market-candles-chart")
             .accessibility_label(SharedString::from(label))
-            .x(|candle: &MarketCandleDto| {
-                SharedString::from(candle.open_time.format("%H:%M").to_string())
+            .x(move |candle: &MarketCandleDto| {
+                let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
+                SharedString::from(candle.open_time.format(fmt).to_string())
             })
             .open(|candle: &MarketCandleDto| candle.open)
             .high(|candle: &MarketCandleDto| candle.high)
@@ -291,20 +539,20 @@ impl AppView {
             .bearish(theme.danger)
             .max_band_width(px(18.))
             .tick_margin(tick_margin)
-            .appear_key(series.symbol.clone());
+            .appear_key(format!(
+                "{}:{}:{}",
+                series.symbol,
+                series.timeframe,
+                series.candles.len()
+            ));
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .w_full()
-            .child(symbol_picker)
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted)
-                    .child(range_line),
-            )
-            .child(div().w_full().h(px(280.)).child(chart))
+            .child(toolbar)
+            .child(ohlcv_strip)
+            .child(div().w_full().h(px(300.)).child(chart))
             .into_any_element()
     }
 
