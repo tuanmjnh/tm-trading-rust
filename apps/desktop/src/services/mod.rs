@@ -1,3 +1,4 @@
+pub mod local_stack;
 pub mod scratch;
 pub mod settings;
 pub mod storage;

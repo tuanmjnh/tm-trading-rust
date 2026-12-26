@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crossbeam::channel::{Receiver, Sender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, MouseDownEvent, Render,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, MouseDownEvent, Render, Role,
     ScrollHandle, SharedString, Subscription, Window, actions, div, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
@@ -225,6 +225,7 @@ enum DialogKind {
         message: Option<String>,
     },
     GenerateSupportBundle,
+    StopLocalStack,
 }
 
 #[derive(Clone)]
@@ -314,6 +315,7 @@ pub struct AppView {
     support_bundle: Option<SupportBundleDto>,
     bundle_generating: bool,
     bundle_error: Option<String>,
+    auto_start_attempted: bool,
     dialog: Option<ActiveDialog>,
     slideover: Option<SlideoverKind>,
     watchlist_edit_id: Option<String>,
@@ -499,6 +501,7 @@ impl AppView {
             support_bundle: None,
             bundle_generating: false,
             bundle_error: None,
+            auto_start_attempted: false,
             dialog: None,
             slideover: None,
             watchlist_edit_id: None,
@@ -595,7 +598,25 @@ impl AppView {
         while let Ok(update) = self.upd_rx.try_recv() {
             changed = true;
             match update {
-                WorkerUpdate::Connection(state) => self.connection = state,
+                WorkerUpdate::Connection(state) => {
+                    let should_auto_start = matches!(state, ConnectionState::Disconnected(_))
+                        && self.settings.auto_start_backend
+                        && !self.auto_start_attempted;
+                    self.connection = state;
+                    if should_auto_start {
+                        self.auto_start_attempted = true;
+                        let api_url = self.current_api_url();
+                        if crate::services::local_stack::is_loopback_api_url(&api_url) {
+                            match crate::services::local_stack::start_local_stack() {
+                                Ok(()) => self.push_toast(
+                                    ToastKind::Info,
+                                    t(self.settings.language, "settings.stack_starting"),
+                                ),
+                                Err(err) => self.push_toast(ToastKind::Danger, err),
+                            }
+                        }
+                    }
+                }
                 WorkerUpdate::Services(list) => self.services = list,
                 WorkerUpdate::Summary(result) => match result {
                     Ok(summary) => {
@@ -1107,6 +1128,45 @@ impl AppView {
         cx.notify();
     }
 
+    fn current_api_url(&self) -> String {
+        crate::config_value("TM_TRADING_API_URL").unwrap_or_else(|| self.settings.api_url.clone())
+    }
+
+    pub(in crate::app) fn start_local_stack(&mut self, cx: &mut Context<Self>) {
+        let lang = self.settings.language;
+        if !crate::services::local_stack::is_loopback_api_url(&self.current_api_url()) {
+            self.push_toast(ToastKind::Warning, t(lang, "settings.stack_remote_only"));
+            cx.notify();
+            return;
+        }
+        match crate::services::local_stack::start_local_stack() {
+            Ok(()) => {
+                self.auto_start_attempted = true;
+                self.push_toast(ToastKind::Info, t(lang, "settings.stack_starting"));
+            }
+            Err(err) => self.push_toast(ToastKind::Danger, err),
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn request_stop_local_stack(&mut self, cx: &mut Context<Self>) {
+        if !crate::services::local_stack::is_loopback_api_url(&self.current_api_url()) {
+            let lang = self.settings.language;
+            self.push_toast(ToastKind::Warning, t(lang, "settings.stack_remote_only"));
+            cx.notify();
+            return;
+        }
+        self.open_dialog(
+            DialogKind::StopLocalStack,
+            "dialog.stop_stack_title",
+            "dialog.stop_stack_body",
+            None,
+            "settings.stop_all",
+            true,
+            cx,
+        );
+    }
+
     fn confirm_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(active) = self.dialog.take() else {
             return;
@@ -1146,6 +1206,13 @@ impl AppView {
             DialogKind::GenerateSupportBundle => {
                 self.bundle_generating = true;
                 self.send(WorkerCommand::GenerateSupportBundle);
+            }
+            DialogKind::StopLocalStack => {
+                let lang = self.settings.language;
+                match crate::services::local_stack::stop_local_stack() {
+                    Ok(()) => self.push_toast(ToastKind::Info, t(lang, "settings.stack_stopping")),
+                    Err(err) => self.push_toast(ToastKind::Danger, err),
+                }
             }
         }
         cx.notify();
@@ -1492,6 +1559,8 @@ impl Render for AppView {
         let lang = self.settings.language;
 
         let mut root = div()
+            .id("app-root")
+            .role(Role::Region)
             .key_context("App")
             .track_focus(&self.focus_handle)
             .size_full()

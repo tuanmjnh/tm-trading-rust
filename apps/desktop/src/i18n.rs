@@ -766,6 +766,52 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Connection settings are read from .env at startup.",
         "Thông số kết nối được đọc từ .env khi khởi động.",
     ),
+    ("settings.local_stack", "Local stack", "Hệ thống cục bộ"),
+    (
+        "settings.auto_start_backend",
+        "Auto-start API & services on launch",
+        "Tự khởi chạy API & dịch vụ khi mở app",
+    ),
+    (
+        "settings.auto_start_hint",
+        "Only applies when pointing to a loopback API (127.0.0.1 / localhost). Runs scripts/start-all-services with -NoDesktop.",
+        "Chỉ áp dụng khi dùng API cục bộ (127.0.0.1 / localhost). Gọi scripts/start-all-services với -NoDesktop.",
+    ),
+    (
+        "settings.start_all",
+        "Start API & services",
+        "Khởi động API & dịch vụ",
+    ),
+    (
+        "settings.stop_all",
+        "Stop API & services",
+        "Dừng API & dịch vụ",
+    ),
+    (
+        "settings.stack_remote_only",
+        "Local start/stop controls are disabled for remote API URLs.",
+        "Điều khiển khởi động/dừng cục bộ bị tắt khi dùng API từ xa.",
+    ),
+    (
+        "settings.stack_starting",
+        "Starting local API, Host Agent, and workers...",
+        "Đang khởi động API cục bộ, Host Agent và các worker...",
+    ),
+    (
+        "settings.stack_stopping",
+        "Stopping local Host Agent, workers, and API...",
+        "Đang dừng Host Agent, các worker và API cục bộ...",
+    ),
+    (
+        "dialog.stop_stack_title",
+        "Stop local API & services?",
+        "Dừng API & toàn bộ dịch vụ cục bộ?",
+    ),
+    (
+        "dialog.stop_stack_body",
+        "This runs stop-all-services to gracefully stop the Host Agent, workers, and Management API on this machine.",
+        "Thao tác này sẽ gọi stop-all-services để dừng Host Agent, các worker và Management API trên máy này.",
+    ),
     ("theme.system", "System", "Hệ thống"),
     ("theme.light", "Light", "Sáng"),
     ("theme.dark", "Dark", "Tối"),

@@ -198,6 +198,7 @@ pub struct Settings {
     pub manifest_url: String,
     pub trusted_public_key: String,
     pub ask_before_install: bool,
+    pub auto_start_backend: bool,
     pub api_url: String,
     pub market_symbols: String,
 }
@@ -226,6 +227,7 @@ impl Default for Settings {
                 .trim()
                 .to_string(),
             ask_before_install: true,
+            auto_start_backend: false,
             api_url: "http://127.0.0.1:8787".to_string(),
             market_symbols: "BTCUSDT,ETHUSDT,SOLUSDT".to_string(),
         }

@@ -196,7 +196,7 @@ impl AppView {
             .flex_col()
             .gap(px(8.))
             .w_full()
-            .child(kv_row(&theme, t(lang, "settings.api_url"), api_url))
+            .child(kv_row(&theme, t(lang, "settings.api_url"), api_url.clone()))
             .child(kv_row(
                 &theme,
                 t(lang, "settings.symbols"),
@@ -219,6 +219,86 @@ impl AppView {
             None,
             None,
             connection_body,
+        ));
+
+        let is_loopback = crate::services::local_stack::is_loopback_api_url(&api_url);
+        let auto_start = self.settings.auto_start_backend;
+        let auto_start_btn = if auto_start {
+            widgets::button("settings-auto-start", t(lang, "common.on"), &theme)
+        } else {
+            widgets::secondary_button("settings-auto-start", t(lang, "common.off"), &theme)
+        }
+        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+            this.settings.auto_start_backend = !this.settings.auto_start_backend;
+            this.persist_settings();
+            this.push_toast(
+                ToastKind::Success,
+                t(this.settings.language, "toast.settings_saved"),
+            );
+            cx.notify();
+        }));
+        let mut stack_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .w_full()
+            .child(setting_row(
+                &theme,
+                t(lang, "settings.auto_start_backend"),
+                auto_start_btn.into_any_element(),
+            ))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(t(lang, "settings.auto_start_hint")),
+            );
+        if is_loopback {
+            stack_body = stack_body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_wrap()
+                    .child(
+                        widgets::button(
+                            "settings-start-all",
+                            t(lang, "settings.start_all"),
+                            &theme,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.start_local_stack(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::danger_button(
+                            "settings-stop-all",
+                            t(lang, "settings.stop_all"),
+                            &theme,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.request_stop_local_stack(cx);
+                            },
+                        )),
+                    ),
+            );
+        } else {
+            stack_body = stack_body.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.warning)
+                    .child(t(lang, "settings.stack_remote_only")),
+            );
+        }
+        body = body.child(panel(
+            &theme,
+            t(lang, "settings.local_stack"),
+            None,
+            None,
+            stack_body,
         ));
         body.into_any_element()
     }
