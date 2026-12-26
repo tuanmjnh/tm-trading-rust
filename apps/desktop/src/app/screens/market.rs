@@ -1,5 +1,5 @@
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, Role, SharedString, div, prelude::*, px};
-use gpui_kit::component::chart::CandlestickChart;
+use gpui_kit::component::chart::{BarChart, CandlestickChart, LineChart};
 
 use super::super::AppView;
 use super::super::helpers::*;
@@ -390,6 +390,53 @@ impl AppView {
             );
         }
 
+        let is_line_mode = self.settings.chart_mode == "line";
+        let mut mode_picker = div().flex().flex_row().gap(px(4.));
+        for (index, (mode, label)) in [("candlestick", "Candle"), ("line", "Line")]
+            .into_iter()
+            .enumerate()
+        {
+            let is_active = (mode == "line") == is_line_mode;
+            let target_mode = mode.to_owned();
+            mode_picker = mode_picker.child(
+                div()
+                    .id(("chart-mode", index))
+                    .role(Role::Button)
+                    .flex_none()
+                    .px(px(7.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if is_active {
+                        theme.surface_hover
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(px(10.))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active { theme.text } else { theme.muted })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        if this.settings.chart_mode != target_mode {
+                            this.settings.chart_mode = target_mode.clone();
+                            this.persist_settings();
+                            cx.notify();
+                        }
+                    }))
+                    .child(label),
+            );
+        }
+
         let toolbar = div()
             .flex()
             .flex_row()
@@ -407,7 +454,8 @@ impl AppView {
                     .items_center()
                     .gap(px(10.))
                     .child(tf_picker)
-                    .child(limit_picker),
+                    .child(limit_picker)
+                    .child(mode_picker),
             );
 
         let Some(series) = self
@@ -524,27 +572,107 @@ impl AppView {
         );
         // One label per six candles keeps the axis readable at any length.
         let tick_margin = (series.candles.len() / 6).max(1);
-        let chart = CandlestickChart::new(series.candles.clone())
-            .id("market-candles-chart")
-            .accessibility_label(SharedString::from(label))
-            .x(move |candle: &MarketCandleDto| {
+        let appear_key = format!(
+            "{}:{}:{}:{}",
+            series.symbol,
+            series.timeframe,
+            series.candles.len(),
+            if is_line_mode { "line" } else { "candle" }
+        );
+        let mid_price = (series_high + series_low) / 2.0;
+        let main_chart: AnyElement = if is_line_mode {
+            LineChart::new(series.candles.clone())
+                .id("market-line-chart")
+                .accessibility_label(SharedString::from(label.clone()))
+                .x(move |candle: &MarketCandleDto| {
+                    let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
+                    SharedString::from(candle.open_time.format(fmt).to_string())
+                })
+                .y(|candle: &MarketCandleDto| candle.close)
+                .stroke(price_color)
+                .linear()
+                .grid(true)
+                .x_axis(true)
+                .y_axis(false)
+                .tick_margin(tick_margin)
+                .appear_key(appear_key.clone())
+                .into_any_element()
+        } else {
+            CandlestickChart::new(series.candles.clone())
+                .id("market-candles-chart")
+                .accessibility_label(SharedString::from(label.clone()))
+                .x(move |candle: &MarketCandleDto| {
+                    let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
+                    SharedString::from(candle.open_time.format(fmt).to_string())
+                })
+                .open(|candle: &MarketCandleDto| candle.open)
+                .high(|candle: &MarketCandleDto| candle.high)
+                .low(|candle: &MarketCandleDto| candle.low)
+                .close(|candle: &MarketCandleDto| candle.close)
+                .bullish(theme.success)
+                .bearish(theme.danger)
+                .max_band_width(px(18.))
+                .tick_margin(tick_margin)
+                .appear_key(appear_key.clone())
+                .into_any_element()
+        };
+
+        let price_axis = div()
+            .w(px(84.))
+            .flex_none()
+            .h(px(280.))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .pl(px(8.))
+            .py(px(6.))
+            .border_l_1()
+            .border_color(theme.border.opacity(0.6))
+            .text_size(px(10.))
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format_number(Some(series_high))),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format_number(Some(mid_price))),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(price_color)
+                    .child(format_number(Some(last_close))),
+            )
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(format_number(Some(series_low))),
+            );
+
+        let bull = theme.success.opacity(0.65);
+        let bear = theme.danger.opacity(0.65);
+        let volume_chart = BarChart::new(series.candles.clone())
+            .id("market-volume-chart")
+            .accessibility_label("Volume histogram")
+            .band(move |candle: &MarketCandleDto| {
                 let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
                 SharedString::from(candle.open_time.format(fmt).to_string())
             })
-            .open(|candle: &MarketCandleDto| candle.open)
-            .high(|candle: &MarketCandleDto| candle.high)
-            .low(|candle: &MarketCandleDto| candle.low)
-            .close(|candle: &MarketCandleDto| candle.close)
-            .bullish(theme.success)
-            .bearish(theme.danger)
-            .max_band_width(px(18.))
+            .value(|candle: &MarketCandleDto| candle.volume)
+            .fill(move |candle: &MarketCandleDto, _, _, _| {
+                if candle.close >= candle.open {
+                    bull
+                } else {
+                    bear
+                }
+            })
+            .label_axis(false)
+            .value_axis(false)
             .tick_margin(tick_margin)
-            .appear_key(format!(
-                "{}:{}:{}",
-                series.symbol,
-                series.timeframe,
-                series.candles.len()
-            ));
+            .appear_key(appear_key);
+
         div()
             .flex()
             .flex_col()
@@ -552,7 +680,29 @@ impl AppView {
             .w_full()
             .child(toolbar)
             .child(ohlcv_strip)
-            .child(div().w_full().h(px(300.)).child(chart))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .h(px(280.))
+                    .child(div().flex_1().min_w(px(0.)).h_full().child(main_chart))
+                    .child(price_axis),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .w_full()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme.muted)
+                            .child(format!("Volume · {:.2}", total_volume)),
+                    )
+                    .child(div().w_full().h(px(72.)).child(volume_chart)),
+            )
             .into_any_element()
     }
 

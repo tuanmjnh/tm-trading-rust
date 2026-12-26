@@ -222,6 +222,7 @@ pub struct Settings {
     pub market_symbols: String,
     pub chart_timeframe: String,
     pub chart_limit: u32,
+    pub chart_mode: String,
 }
 
 impl Default for Settings {
@@ -255,6 +256,7 @@ impl Default for Settings {
             market_symbols: "BTCUSDT,ETHUSDT,SOLUSDT".to_string(),
             chart_timeframe: "1m".to_string(),
             chart_limit: 60,
+            chart_mode: "candlestick".to_string(),
         }
     }
 }
