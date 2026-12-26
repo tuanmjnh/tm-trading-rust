@@ -442,7 +442,7 @@ impl AppView {
             actions = actions.child(
                 widgets::icon_button(
                     ("svc-stop", index),
-                    Icon::Square,
+                    Icon::CircleX,
                     t(lang, "service.stop"),
                     &theme,
                 )

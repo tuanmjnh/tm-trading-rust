@@ -1701,26 +1701,6 @@ impl Render for AppView {
                 ),
         );
 
-        if let Some(active) = self.dialog.clone() {
-            let spec = active.spec;
-            root = root.child(dialog::overlay(
-                &theme,
-                lang,
-                spec,
-                active.busy,
-                active.error,
-                cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.close_top_overlay(window, cx);
-                }),
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.close_top_overlay(window, cx);
-                }),
-                cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.confirm_dialog(window, cx);
-                }),
-            ));
-        }
-
         if let Some(kind) = self.slideover.clone() {
             let (title, subtitle) = match &kind {
                 SlideoverKind::Research(_) => (
@@ -1763,6 +1743,26 @@ impl Render for AppView {
                 body,
                 None,
                 self.slideover_scroll.clone(),
+            ));
+        }
+
+        if let Some(active) = self.dialog.clone() {
+            let spec = active.spec;
+            root = root.child(dialog::overlay(
+                &theme,
+                lang,
+                spec,
+                active.busy,
+                active.error,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.close_top_overlay(window, cx);
+                }),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.close_top_overlay(window, cx);
+                }),
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.confirm_dialog(window, cx);
+                }),
             ));
         }
 
