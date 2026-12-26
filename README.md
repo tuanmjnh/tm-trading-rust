@@ -104,11 +104,23 @@ If you prefer running components in isolated terminals:
 
 ```powershell
 # Terminal 1: Run the Management API backend on loopback (port 8787)
-cargo run -p tm-trading-management-api
+cargo api        # alias for: cargo run -p tm-trading-management-api
 
 # Terminal 2: Launch the Desktop UI
-cargo run -p tm-trading-desktop
+cargo desktop    # alias for: cargo run -p tm-trading-desktop
+
+# Optional: Run the Host Agent directly
+cargo agent      # alias for: cargo run -p tm-trading-agent
 ```
+
+Because this repository is a Cargo virtual workspace with 9 binaries, bare `cargo run` cannot pick a default target (and Cargo does not allow overriding built-in `cargo run` with an alias). Use `.\scripts\dev.ps1` to start the full stack in one command, or use the shortcuts in `.cargo/config.toml` above.
+
+#### Desktop local stack controls & preferences
+In **Settings (`Ctrl+0`) → Local stack** (enabled only when `TM_TRADING_API_URL` targets a loopback address such as `127.0.0.1`, `localhost`, or `::1`), you can configure:
+- **Auto-start API & services on launch** (`auto_start_backend`, default `false`): automatically invokes `scripts/start-all-services.ps1 -NoDesktop` (or `.sh --no-desktop`) once when the API is unreachable at startup.
+- **Hide console window (CMD)** (`hide_console`, default `true`): runs local start/stop scripts hidden with `CREATE_NO_WINDOW` and `-WindowStyle Hidden` on Windows; turn off to inspect live script output.
+- **PowerShell** (`powershell_mode`, default `auto`): mirrors `tm-system-manager` — `Auto` prefers PowerShell 7 (`pwsh.exe`) for UTF-8 and falls back to Windows PowerShell 5.1 (`powershell.exe`); you can also pin `PowerShell 7` or `Windows PowerShell 5.1`.
+- **Start / Stop API & services** buttons for the local stack (stopping always asks for confirmation). Individual workers continue to be managed from the Overview **Service Fleet** table.
 
 #### Desktop UI technology (GPUI)
 `apps/desktop` uses GPUI 0.3 through `gpui-kit` 1.1.0. It renders natively without a web view and requires no WebView2 runtime. Re-run `cargo run -p tm-trading-desktop` after changes; GPUI has no hot-reload server. `scripts/dev.ps1 -Watch` (or `scripts/dev.sh --watch`) rebuilds and restarts the desktop binary when `apps/desktop/src` changes.
@@ -137,7 +149,7 @@ Cargo build caches can accumulate gigabytes of debug symbols and intermediate ob
 - `TM_TRADING_DESKTOP_DATA_DIR`: Custom data directory for the desktop `startup.log` report (default `<exe_dir>/data/desktop`).
 - `TM_TRADING_MARKET_SYMBOLS`: Fallback comma-separated symbols used by Market views when no watchlist is stored.
 
-Desktop settings (theme, style, accent, language, sidebar mode) are saved in `settings.json` under the OS app-config directory through `directories`; a `.env` or process value for `TM_TRADING_LOCALE`, `TM_TRADING_API_URL`, or `TM_TRADING_MARKET_SYMBOLS` overrides the saved value at startup.
+Desktop settings (theme, style, accent, language, sidebar mode, auto-start backend, hide console window, PowerShell preference) are saved in `settings.json` under the OS app-config directory through `directories`; a `.env` or process value for `TM_TRADING_LOCALE`, `TM_TRADING_API_URL`, or `TM_TRADING_MARKET_SYMBOLS` overrides the saved value at startup.
 - `RUST_LOG`: Log level filter (e.g. `info`, `debug`, `trace`).
 
 ```powershell

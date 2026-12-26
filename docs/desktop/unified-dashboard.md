@@ -2,7 +2,7 @@
 
 > Status: Current as of the GPUI desktop migration (2026-12-22).<br>
 > Framework: GPUI 0.3 via `gpui-kit` 1.1.0, native rendering, no WebView2.<br>
-> Implementation: `apps/desktop/src` (`app.rs`, `components/`, `layout/`, `services/`, `i18n.rs`).
+> Implementation: `apps/desktop/src` (`app.rs`, `app/helpers.rs`, `app/worker.rs`, `app/screens/`, `components/`, `layout/`, `services/`, `i18n.rs`).
 
 ## 1. Core Design Concept
 
@@ -41,7 +41,7 @@ Keyboard shortcuts: `F5` refresh, `Esc` close the top overlay, `Ctrl+1`…`Ctrl+
 | Notifications | `Ctrl+7` | Outbox queue, delivery summary, audit logs, and Send Test Notification confirmation dialog. |
 | Diagnostics | `Ctrl+8` | Redacted system diagnostics (API version, OS, architecture, uptime, storage kind, workers, notifications) and Generate Support Bundle confirmation dialog. |
 | Watchlists | `Ctrl+9` | Create, replace symbols, and delete owner-scoped watchlists; delete uses a confirmation dialog. |
-| Settings | `Ctrl+0` | Theme mode (System/Light/Dark), visual style preset, accent color preset, language (EN/VI), sidebar mode, and read-only connection/settings path info. |
+| Settings | `Ctrl+0` | Theme mode (System/Light/Dark), visual style preset, accent color preset, language (EN/VI), sidebar mode, read-only connection/settings path info, and Local stack controls (auto-start backend, hide console window, PowerShell selection, Start/Stop local stack on loopback URLs). |
 
 ## 4. Overlays and Confirmations
 
@@ -55,6 +55,7 @@ Keyboard shortcuts: `F5` refresh, `Esc` close the top overlay, `Ctrl+1`…`Ctrl+
 | Delete watchlist, provider, model, route | Row delete action | Confirmation dialog |
 | Send test notification | Notifications action | Confirmation dialog |
 | Generate support bundle | Diagnostics action | Confirmation dialog |
+| Stop local API & services | Settings → Local stack | Confirmation dialog |
 
 Overlay header, panel, and card surfaces use fully opaque theme colors so content behind the overlay never shows through, even when the glass opacity setting is below 100%. Escape, the close button, Cancel, or a backdrop click closes the top overlay.
 
