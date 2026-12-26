@@ -835,6 +835,27 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Windows PowerShell 5.1",
         "Windows PowerShell 5.1",
     ),
+    ("diagnostics.tools", "Local tools", "Công cụ cục bộ"),
+    (
+        "diagnostics.open_logs",
+        "Open logs folder",
+        "Mở thư mục logs",
+    ),
+    (
+        "diagnostics.open_data",
+        "Open data folder",
+        "Mở thư mục data",
+    ),
+    (
+        "diagnostics.tail_api_log",
+        "Tail API log",
+        "Xem live API log",
+    ),
+    (
+        "diagnostics.tail_agent_log",
+        "Tail Agent log",
+        "Xem live Agent log",
+    ),
     ("theme.system", "System", "Hệ thống"),
     ("theme.light", "Light", "Sáng"),
     ("theme.dark", "Dark", "Tối"),

@@ -31,7 +31,8 @@ pub fn is_loopback_api_url(api_url: &str) -> bool {
     )
 }
 
-fn find_scripts_dir() -> Option<PathBuf> {
+/// Finds the workspace or packaged installation root containing `scripts/`.
+pub fn find_app_root() -> Option<PathBuf> {
     let marker = if cfg!(windows) {
         "start-all-services.ps1"
     } else {
@@ -39,25 +40,102 @@ fn find_scripts_dir() -> Option<PathBuf> {
     };
 
     let check = |base: &Path| -> Option<PathBuf> {
-        let candidate = base.join("scripts");
-        candidate.join(marker).is_file().then_some(candidate)
+        base.join("scripts")
+            .join(marker)
+            .is_file()
+            .then(|| base.to_path_buf())
     };
 
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(dir) = check(&cwd)
+        && let Some(root) = check(&cwd)
     {
-        return Some(dir);
+        return Some(root);
     }
 
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors().take(5) {
-            if let Some(dir) = check(ancestor) {
-                return Some(dir);
+            if let Some(root) = check(ancestor) {
+                return Some(root);
             }
         }
     }
 
     None
+}
+
+fn find_scripts_dir() -> Option<PathBuf> {
+    find_app_root().map(|root| root.join("scripts"))
+}
+
+/// Opens a directory in the OS file manager, creating it if missing.
+pub fn open_folder(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path)
+        .map_err(|err| format!("Failed to create folder {}: {err}", path.display()))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let cleaned = path
+            .display()
+            .to_string()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\");
+        Command::new("explorer.exe")
+            .raw_arg(format!("\"{cleaned}\""))
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Failed to open Explorer: {err}"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Failed to open Finder: {err}"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Failed to open file manager: {err}"))
+    }
+}
+
+/// Opens a visible terminal window tailing `log_path` live in UTF-8 using the
+/// user's selected PowerShell mode.
+pub fn open_log_tail_window(
+    log_path: &Path,
+    title: &str,
+    powershell_mode: PowerShellMode,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let bin = resolve_powershell(powershell_mode)?;
+        let bin_str = bin.display().to_string();
+        let escaped = log_path.display().to_string().replace('\'', "''");
+        let ps_cmd = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; chcp 65001 > $null; if (Test-Path '{escaped}') {{ Get-Content -Path '{escaped}' -Encoding UTF8 -Tail 150 -Wait }} else {{ Write-Host 'No log file yet: {escaped}' }}"
+        );
+        Command::new("cmd")
+            .args([
+                "/C", "start", title, &bin_str, "-NoExit", "-Command", &ps_cmd,
+            ])
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Failed to open log viewer: {err}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, powershell_mode);
+        let cmd = format!("tail -n 150 -f '{}'", log_path.display());
+        Command::new("x-terminal-emulator")
+            .args(["-e", "sh", "-c", &cmd])
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Failed to open log viewer: {err}"))
+    }
 }
 
 #[cfg(target_os = "windows")]

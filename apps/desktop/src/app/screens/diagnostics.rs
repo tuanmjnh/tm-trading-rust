@@ -1,7 +1,7 @@
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, div, prelude::*, px};
 
 use super::super::helpers::*;
-use super::super::{AppView, DialogKind};
+use super::super::{AppView, DialogKind, ToastKind};
 use crate::components::theme::Theme;
 use crate::components::{alert, widgets};
 use crate::i18n::t;
@@ -223,6 +223,94 @@ impl AppView {
             None,
             None,
             bundle_content,
+        ));
+        let tools_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .flex_wrap()
+            .child(
+                widgets::secondary_button(
+                    "diag-open-logs",
+                    t(lang, "diagnostics.open_logs"),
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    let target = crate::services::local_stack::find_app_root()
+                        .map(|root| root.join("logs"))
+                        .or_else(|| this.paths.as_ref().map(|p| p.logs.clone()));
+                    if let Some(dir) = target
+                        && let Err(err) = crate::services::local_stack::open_folder(&dir)
+                    {
+                        this.push_toast(ToastKind::Danger, err);
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                widgets::secondary_button(
+                    "diag-open-data",
+                    t(lang, "diagnostics.open_data"),
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    let target = crate::services::local_stack::find_app_root()
+                        .map(|root| root.join("data"))
+                        .or_else(|| this.paths.as_ref().map(|p| p.data.clone()));
+                    if let Some(dir) = target
+                        && let Err(err) = crate::services::local_stack::open_folder(&dir)
+                    {
+                        this.push_toast(ToastKind::Danger, err);
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                widgets::secondary_button(
+                    "diag-tail-api",
+                    t(lang, "diagnostics.tail_api_log"),
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    let log = crate::services::local_stack::find_app_root()
+                        .map(|root| root.join("logs").join("api.log"))
+                        .unwrap_or_else(|| std::path::PathBuf::from("logs/api.log"));
+                    if let Err(err) = crate::services::local_stack::open_log_tail_window(
+                        &log,
+                        "TM Trading API Log",
+                        this.settings.powershell_mode,
+                    ) {
+                        this.push_toast(ToastKind::Danger, err);
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                widgets::secondary_button(
+                    "diag-tail-agent",
+                    t(lang, "diagnostics.tail_agent_log"),
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    let log = crate::services::local_stack::find_app_root()
+                        .map(|root| root.join("logs").join("agent.log"))
+                        .unwrap_or_else(|| std::path::PathBuf::from("logs/agent.log"));
+                    if let Err(err) = crate::services::local_stack::open_log_tail_window(
+                        &log,
+                        "TM Trading Agent Log",
+                        this.settings.powershell_mode,
+                    ) {
+                        this.push_toast(ToastKind::Danger, err);
+                        cx.notify();
+                    }
+                })),
+            );
+        body = body.child(panel(
+            &theme,
+            t(lang, "diagnostics.tools"),
+            None,
+            None,
+            tools_row,
         ));
         body.into_any_element()
     }
