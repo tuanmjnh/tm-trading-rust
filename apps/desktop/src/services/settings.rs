@@ -223,8 +223,13 @@ pub struct Settings {
     pub chart_timeframe: String,
     pub chart_limit: u32,
     pub chart_mode: String,
+    pub chart_symbol: String,
+    pub chart_show_volume: bool,
+    pub market_timeframe: String,
     pub signals_timeframe: String,
     pub signals_limit: u32,
+    pub signals_freshness: String,
+    pub last_screen: String,
 }
 
 impl Default for Settings {
@@ -259,8 +264,13 @@ impl Default for Settings {
             chart_timeframe: "1m".to_string(),
             chart_limit: 60,
             chart_mode: "candlestick".to_string(),
+            chart_symbol: String::new(),
+            chart_show_volume: true,
+            market_timeframe: "15m".to_string(),
             signals_timeframe: "15m".to_string(),
             signals_limit: 50,
+            signals_freshness: "all".to_string(),
+            last_screen: "overview".to_string(),
         }
     }
 }

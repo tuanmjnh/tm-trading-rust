@@ -77,6 +77,7 @@ pub(super) enum WorkerCommand {
         timeframe: String,
         limit: u32,
     },
+    SetMarketTimeframe(String),
 }
 
 pub(super) enum WorkerUpdate {
@@ -162,6 +163,7 @@ pub(super) fn spawn_worker(
                 let mut chart_symbol: Option<String> = None;
                 let mut chart_timeframe: String = "1m".to_owned();
                 let mut chart_limit: u32 = 60;
+                let mut market_timeframe: String = "15m".to_owned();
                 let mut signals_timeframe: String = "15m".to_owned();
                 let mut signals_limit: usize = 50;
                 loop {
@@ -333,6 +335,9 @@ pub(super) fn spawn_worker(
                                         .await
                                         .map_err(|e| e.to_string()),
                                 ));
+                            }
+                            WorkerCommand::SetMarketTimeframe(tf) => {
+                                market_timeframe = tf;
                             }
                             WorkerCommand::SetSignalsFilter { timeframe, limit } => {
                                 signals_timeframe = timeframe;
@@ -535,8 +540,8 @@ pub(super) fn spawn_worker(
                     ));
 
                     let (overview, pulse) = tokio::join!(
-                        client.market_overview(&symbols, "1m", 60),
-                        client.market_pulse(&symbols, "1m", 60)
+                        client.market_overview(&symbols, &market_timeframe, 60),
+                        client.market_pulse(&symbols, &market_timeframe, 60)
                     );
                     let _ = upd_tx.send(WorkerUpdate::MarketOverview(
                         overview.map_err(|e| e.to_string()),

@@ -58,6 +58,8 @@ impl AppView {
         let timeframe = self.effective_chart_timeframe();
         let limit = self.effective_chart_limit();
         self.chart_symbol = Some(symbol.clone());
+        self.settings.chart_symbol = symbol.clone();
+        self.persist_settings();
         let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
             symbol,
             timeframe,
@@ -383,6 +385,41 @@ impl AppView {
                     .child("−"),
             );
 
+        let show_volume = self.settings.chart_show_volume;
+        let vol_toggle = div()
+            .id("chart-toggle-vol")
+            .role(Role::Button)
+            .flex_none()
+            .px(px(7.))
+            .py(px(3.))
+            .rounded(theme.r(5.))
+            .border_1()
+            .border_color(if show_volume {
+                theme.accent
+            } else {
+                theme.border
+            })
+            .bg(if show_volume {
+                theme.surface_hover
+            } else {
+                theme.surface
+            })
+            .text_size(px(10.))
+            .font_weight(if show_volume {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if show_volume { theme.text } else { theme.muted })
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.surface_hover))
+            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                this.settings.chart_show_volume = !this.settings.chart_show_volume;
+                this.persist_settings();
+                cx.notify();
+            }))
+            .child("Vol");
+
         let toolbar = div()
             .flex()
             .flex_row()
@@ -402,6 +439,7 @@ impl AppView {
                     .child(tf_picker)
                     .child(limit_picker)
                     .child(zoom_controls)
+                    .child(vol_toggle)
                     .child(mode_picker),
             );
 
@@ -647,25 +685,27 @@ impl AppView {
                     .child(div().flex_1().min_w(px(0.)).h_full().child(main_chart))
                     .child(price_axis),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(10.))
-                            .text_color(theme.muted)
-                            .child(format!("Volume · {:.2}", total_volume))
-                            .child(t(lang, "chart.zoom_hint")),
-                    )
-                    .child(div().w_full().h(px(92.)).child(volume_chart)),
-            )
+            .when(show_volume, |container| {
+                container.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(10.))
+                                .text_color(theme.muted)
+                                .child(format!("Volume · {:.2}", total_volume))
+                                .child(t(lang, "chart.zoom_hint")),
+                        )
+                        .child(div().w_full().h(px(92.)).child(volume_chart)),
+                )
+            })
             .into_any_element()
     }
 }

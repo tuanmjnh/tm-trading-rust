@@ -131,6 +131,48 @@ impl AppView {
             );
         }
 
+        let only_fresh = self.settings.signals_freshness == "fresh";
+        let mut freshness_picker = div().flex().flex_row().gap(px(4.));
+        for (index, (val, label)) in [("all", "All"), ("fresh", "Fresh")].into_iter().enumerate() {
+            let is_active = (val == "fresh") == only_fresh;
+            let target = val.to_owned();
+            freshness_picker = freshness_picker.child(
+                div()
+                    .id(("signals-fresh", index))
+                    .role(Role::Button)
+                    .flex_none()
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if is_active {
+                        theme.surface_hover
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(px(10.))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active { theme.text } else { theme.muted })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        this.settings.signals_freshness = target.clone();
+                        this.persist_settings();
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+
         let filter_bar = div()
             .flex()
             .flex_row()
@@ -140,7 +182,15 @@ impl AppView {
             .gap(px(8.))
             .w_full()
             .child(tf_picker)
-            .child(limit_picker);
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(freshness_picker)
+                    .child(limit_picker),
+            );
 
         let mut body = div().flex().flex_col().gap(px(16.)).w_full();
         body = body.child(self.page_title(&theme));
@@ -153,7 +203,16 @@ impl AppView {
                 &theme,
             ));
         }
-        let list = self.research_events.clone();
+        let list = self.research_events.clone().map(|events| {
+            if only_fresh {
+                events
+                    .into_iter()
+                    .filter(|event| event.freshness == ResearchFreshnessDto::Fresh)
+                    .collect::<Vec<_>>()
+            } else {
+                events
+            }
+        });
         let total = list.as_ref().map_or(0, Vec::len);
         let fresh = list.as_ref().map_or(0, |events| {
             events

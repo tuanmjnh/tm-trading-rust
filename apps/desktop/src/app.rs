@@ -85,6 +85,38 @@ enum Screen {
 }
 
 impl Screen {
+    fn key(self) -> &'static str {
+        match self {
+            Screen::Overview => "overview",
+            Screen::Market => "market",
+            Screen::Chart => "chart",
+            Screen::Signals => "signals",
+            Screen::News => "news",
+            Screen::Briefings => "briefings",
+            Screen::Providers => "providers",
+            Screen::Notifications => "notifications",
+            Screen::Diagnostics => "diagnostics",
+            Screen::Watchlists => "watchlists",
+            Screen::Settings => "settings",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "market" => Screen::Market,
+            "chart" => Screen::Chart,
+            "signals" => Screen::Signals,
+            "news" => Screen::News,
+            "briefings" => Screen::Briefings,
+            "providers" => Screen::Providers,
+            "notifications" => Screen::Notifications,
+            "diagnostics" => Screen::Diagnostics,
+            "watchlists" => Screen::Watchlists,
+            "settings" => Screen::Settings,
+            _ => Screen::Overview,
+        }
+    }
+
     fn label_key(self) -> &'static str {
         match self {
             Screen::Overview => "nav.overview",
@@ -396,6 +428,27 @@ impl AppView {
                 settings.signals_limit.clamp(1, 200)
             },
         });
+        let initial_market_tf = if settings.market_timeframe.trim().is_empty() {
+            "15m".to_owned()
+        } else {
+            settings.market_timeframe.trim().to_ascii_lowercase()
+        };
+        let _ = cmd_tx.send(WorkerCommand::SetMarketTimeframe(initial_market_tf));
+        let initial_chart_symbol = (!settings.chart_symbol.trim().is_empty())
+            .then(|| settings.chart_symbol.trim().to_owned());
+        if let Some(symbol) = initial_chart_symbol.clone() {
+            let tf = if settings.chart_timeframe.trim().is_empty() {
+                "1m".to_owned()
+            } else {
+                settings.chart_timeframe.trim().to_owned()
+            };
+            let _ = cmd_tx.send(WorkerCommand::SelectChart {
+                symbol,
+                timeframe: tf,
+                limit: settings.chart_limit.clamp(15, 500),
+            });
+        }
+        let initial_screen = Screen::from_key(&settings.last_screen);
 
         let new_input = |placeholder: &str, cx: &mut Context<Self>| {
             cx.new(|cx| TextInput::new(placeholder.to_owned(), theme, cx))
@@ -451,7 +504,7 @@ impl AppView {
             sidebar_scroll: ScrollHandle::new(),
             slideover_scroll: ScrollHandle::new(),
             slideover_scroll_kind: None,
-            screen: Screen::Overview,
+            screen: initial_screen,
             paths,
             settings,
             system_dark,
@@ -474,7 +527,7 @@ impl AppView {
             watchlist_error: None,
             market_overview: None,
             market_candles: None,
-            chart_symbol: None,
+            chart_symbol: initial_chart_symbol,
             market_pulse: None,
             market_error: None,
             market_funding: None,
@@ -1018,6 +1071,8 @@ impl AppView {
 
     fn go_to(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = screen;
+        self.settings.last_screen = screen.key().to_owned();
+        self.persist_settings();
         self.open_rail_group = None;
         self.content_scroll.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
