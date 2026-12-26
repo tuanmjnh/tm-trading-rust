@@ -70,6 +70,7 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("nav.group.system", "System", "Hệ thống"),
     ("nav.overview", "Overview", "Tổng quan"),
     ("nav.market", "Market", "Thị trường"),
+    ("nav.chart", "Chart", "Biểu đồ"),
     ("nav.signals", "Signals", "Tín hiệu"),
     ("nav.news", "News", "Tin tức"),
     ("nav.briefings", "AI Briefings", "Bản tin AI"),
@@ -87,6 +88,16 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "desc.market",
         "Market pulse, funding, liquidations and intelligence",
         "Thị trường, vốn hóa, thanh lý và phân tích",
+    ),
+    (
+        "desc.chart",
+        "Candlestick chart with timeframes, volume and scroll zoom",
+        "Biểu đồ nến với đa khung thời gian, khối lượng và cuộn phóng to/thu nhỏ",
+    ),
+    (
+        "chart.zoom_hint",
+        "Scroll inside the chart to zoom in/out",
+        "Cuộn chuột trong biểu đồ để phóng to / thu nhỏ",
     ),
     (
         "desc.signals",

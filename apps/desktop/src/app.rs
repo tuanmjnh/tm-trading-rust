@@ -73,6 +73,7 @@ pub enum ConnectionState {
 enum Screen {
     Overview,
     Market,
+    Chart,
     Signals,
     News,
     Briefings,
@@ -88,6 +89,7 @@ impl Screen {
         match self {
             Screen::Overview => "nav.overview",
             Screen::Market => "nav.market",
+            Screen::Chart => "nav.chart",
             Screen::Signals => "nav.signals",
             Screen::News => "nav.news",
             Screen::Briefings => "nav.briefings",
@@ -103,6 +105,7 @@ impl Screen {
         match self {
             Screen::Overview => "desc.overview",
             Screen::Market => "desc.market",
+            Screen::Chart => "desc.chart",
             Screen::Signals => "desc.signals",
             Screen::News => "desc.news",
             Screen::Briefings => "desc.briefings",
@@ -118,6 +121,7 @@ impl Screen {
         match self {
             Screen::Overview => Icon::House,
             Screen::Market => Icon::Globe,
+            Screen::Chart => Icon::ArrowUpDown,
             Screen::Signals => Icon::Rocket,
             Screen::News => Icon::FileText,
             Screen::Briefings => Icon::Book,
@@ -133,6 +137,7 @@ impl Screen {
         match self {
             Screen::Overview => Some("1"),
             Screen::Market => Some("2"),
+            Screen::Chart => None,
             Screen::Signals => Some("3"),
             Screen::News => Some("4"),
             Screen::Briefings => Some("5"),
@@ -162,6 +167,7 @@ const NAV_GROUPS: [NavGroup; 3] = [
         icon: Icon::Globe,
         items: &[
             Screen::Market,
+            Screen::Chart,
             Screen::Signals,
             Screen::News,
             Screen::Briefings,
@@ -1545,6 +1551,7 @@ impl AppView {
         match self.screen {
             Screen::Overview => self.overview_screen(theme, cx),
             Screen::Market => self.market_screen(theme, cx),
+            Screen::Chart => self.chart_screen(theme, cx),
             Screen::Signals => self.signals_screen(theme, cx),
             Screen::News => self.news_screen(theme, cx),
             Screen::Briefings => self.briefings_screen(theme, cx),

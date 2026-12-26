@@ -1,4 +1,5 @@
 mod briefings;
+mod chart;
 mod diagnostics;
 mod market;
 mod news;
