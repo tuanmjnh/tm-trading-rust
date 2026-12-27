@@ -698,15 +698,25 @@ pub(super) fn spawn_worker(
                     let _ = upd_tx.send(WorkerUpdate::RefreshedAt(
                         Local::now().format("%H:%M:%S").to_string(),
                     ));
-                    let local_procs = tokio::task::spawn_blocking(|| {
-                        crate::services::local_stack::scan_local_processes(
-                            crate::services::settings::PowerShellMode::Auto,
-                        )
-                    })
-                    .await
-                    .unwrap_or_default();
-                    let _ = upd_tx.send(WorkerUpdate::LocalProcesses(local_procs));
-                    tokio::time::sleep(Duration::from_secs(REFRESH_INTERVAL)).await;
+                    if tick.is_multiple_of(5) {
+                        let local_procs = tokio::task::spawn_blocking(|| {
+                            crate::services::local_stack::scan_local_processes(
+                                crate::services::settings::PowerShellMode::Auto,
+                            )
+                        })
+                        .await
+                        .unwrap_or_default();
+                        let _ = upd_tx.send(WorkerUpdate::LocalProcesses(local_procs));
+                    }
+                    // Sleep up to REFRESH_INTERVAL, waking within 50ms when the UI sends a
+                    // command so timeframe/symbol switches feel instant.
+                    let steps = (REFRESH_INTERVAL * 1000) / 50;
+                    for _ in 0..steps {
+                        if !cmd_rx.is_empty() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
                 }
             });
         });

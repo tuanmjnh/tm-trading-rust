@@ -676,7 +676,14 @@ impl AppView {
                     .flex_row()
                     .w_full()
                     .h(px(400.))
-                    .child(div().flex_1().min_w(px(0.)).h_full().child(main_chart))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h_full()
+                            .pr(px(36.))
+                            .child(main_chart),
+                    )
                     .child(price_axis),
             )
             .when(show_volume, |container| {
@@ -697,7 +704,7 @@ impl AppView {
                                 .child(format!("Volume · {:.2}", total_volume))
                                 .child(t(lang, "chart.zoom_hint")),
                         )
-                        .child(div().w_full().h(px(92.)).child(volume_chart)),
+                        .child(div().w_full().h(px(92.)).pr(px(124.)).child(volume_chart)),
                 )
             })
             .into_any_element()
