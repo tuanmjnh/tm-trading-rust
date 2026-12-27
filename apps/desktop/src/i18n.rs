@@ -887,6 +887,13 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Worker services",
         "Các dịch vụ worker",
     ),
+    ("services_mgr.core_section", "Core services", "Dịch vụ lõi"),
+    ("services_mgr.tail_log", "Tail {} log", "Xem log {}"),
+    (
+        "services_mgr.retry_blocked",
+        "Retry blocked",
+        "Bị khóa retry",
+    ),
     (
         "diagnostics.tail_agent_log",
         "Tail Agent log",

@@ -178,13 +178,13 @@ impl AppView {
                     let mut more_wrap = div().relative().flex_none().child(trigger);
                     if is_open {
                         let mut menu_panel = div()
-                            .w(px(200.))
+                            .w(px(210.))
                             .p(px(4.))
-                            .bg(theme.surface)
+                            .bg(theme.surface.opacity(1.0))
                             .border_1()
                             .border_color(theme.border_strong)
                             .rounded(theme.r(8.))
-                            .when(theme.shadows_enabled, |s| s.shadow_lg())
+                            .shadow_lg()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
@@ -219,7 +219,7 @@ impl AppView {
                         menu_panel =
                             menu_panel.child(dropdown_menu::menu_item(
                                 ("mgr-core-log", c_idx),
-                                t(lang, "diagnostics.tail_api_log").replace("API", display_name),
+                                t(lang, "services_mgr.tail_log").replace("{}", display_name),
                                 theme.text,
                                 &theme,
                                 cx.listener(move |this, _: &ClickEvent, _w, cx| {
@@ -309,6 +309,20 @@ impl AppView {
                     );
                 }
 
+                let api_connected =
+                    matches!(self.connection, super::super::ConnectionState::Connected);
+                let running_core = ["tm-trading-management-api", "tm-trading-agent"]
+                    .iter()
+                    .filter(|exe| find_proc(exe).is_some())
+                    .count();
+                let core_panel = panel(
+                    &theme,
+                    t(lang, "services_mgr.core_section"),
+                    Some(format!("{running_core}/2")),
+                    None,
+                    core_list,
+                );
+
                 // Always show all known workers merged with live API snapshots and local
                 // OS process metrics (PID / RAM / CPU).
                 let mut svc_defs: Vec<String> = crate::services::local_stack::KNOWN_WORKERS
@@ -338,7 +352,7 @@ impl AppView {
                     let key_for_btn = menu_key.clone();
 
                     let (badge_text, badge_col, state_line) = match (&api_svc, &proc_info) {
-                        (Some(svc), Some(p)) => (
+                        (Some(svc), Some(p)) if api_connected => (
                             readiness_label(svc.readiness, lang).to_owned(),
                             readiness_color(&theme, svc.readiness),
                             format!(
@@ -349,12 +363,12 @@ impl AppView {
                                 p.cpu_secs
                             ),
                         ),
-                        (Some(svc), None) => (
+                        (Some(svc), None) if api_connected => (
                             readiness_label(svc.readiness, lang).to_owned(),
                             readiness_color(&theme, svc.readiness),
                             observed_state_label(svc.observed_state.as_str(), lang),
                         ),
-                        (None, Some(p)) => (
+                        (_, Some(p)) => (
                             t(lang, "state.running").to_owned(),
                             theme.success,
                             format!(
@@ -362,12 +376,13 @@ impl AppView {
                                 p.pid, p.memory_mb, p.cpu_secs
                             ),
                         ),
-                        (None, None) => (
+                        (_, None) => (
                             t(lang, "state.stopped").to_owned(),
                             theme.muted,
                             t(lang, "state.stopped").to_owned(),
                         ),
                     };
+                    let is_retry_blocked = api_svc.as_ref().is_some_and(|s| s.retry_blocked);
 
                     let trigger = div()
                         .id(("mgr-svc-more", idx))
@@ -400,13 +415,13 @@ impl AppView {
                     let mut more_wrap = div().relative().flex_none().child(trigger);
                     if is_open {
                         let mut menu_panel = div()
-                            .w(px(200.))
+                            .w(px(210.))
                             .p(px(4.))
-                            .bg(theme.surface)
+                            .bg(theme.surface.opacity(1.0))
                             .border_1()
                             .border_color(theme.border_strong)
                             .rounded(theme.r(8.))
-                            .when(theme.shadows_enabled, |s| s.shadow_lg())
+                            .shadow_lg()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
@@ -547,6 +562,14 @@ impl AppView {
                                     .flex_none()
                                     .items_center()
                                     .gap(px(6.))
+                                    .when(is_retry_blocked, |row| {
+                                        row.child(widgets::badge(
+                                            t(lang, "services_mgr.retry_blocked"),
+                                            theme.warning,
+                                            theme.surface_hover,
+                                            &theme,
+                                        ))
+                                    })
                                     .child(widgets::badge(
                                         badge_text,
                                         badge_col,
@@ -562,10 +585,11 @@ impl AppView {
                     .iter()
                     .filter(|def_id| {
                         find_proc(&format!("tm-trading-{def_id}")).is_some()
-                            || self.services.iter().any(|s| {
-                                &s.service_definition_id == *def_id
-                                    && s.observed_state.as_str() == "RUNNING"
-                            })
+                            || (api_connected
+                                && self.services.iter().any(|s| {
+                                    &s.service_definition_id == *def_id
+                                        && s.observed_state.as_str() == "RUNNING"
+                                }))
                     })
                     .count();
                 let services_panel = panel(
@@ -582,7 +606,7 @@ impl AppView {
                     .gap(px(14.))
                     .w_full()
                     .child(api_panel)
-                    .child(core_list)
+                    .child(core_panel)
                     .child(services_panel)
                     .into_any_element()
                     .into_any_element()
