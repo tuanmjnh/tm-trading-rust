@@ -71,7 +71,7 @@ The GPUI desktop renders natively on X11 or Wayland. WebKitGTK is no longer requ
 - **Ubuntu / Debian / Linux Mint**:
   ```bash
   sudo apt-get update
-  sudo apt-get install -y build-essential pkg-config libssl-dev libfontconfig1-dev libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev
+  sudo apt-get install -y build-essential pkg-config libssl-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libwayland-dev
   ```
 - **Fedora / RHEL**:
   ```bash
