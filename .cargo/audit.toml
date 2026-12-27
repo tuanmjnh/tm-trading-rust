@@ -1,0 +1,6 @@
+[advisories]
+# Temporary exception: RUSTSEC-2026-0724 affects zbus 5.19.0, which is pulled
+# transitively by gpui-kit 1.1.0 -> gpui_platform_linux/accesskit and has no
+# patch on the 5.x branch. Remove this entry as soon as gpui-kit upgrades off
+# zbus 5.x. The zbus 6.x copy has already been upgraded to 6.9.0 in Cargo.lock.
+ignore = ["RUSTSEC-2026-0724"]
