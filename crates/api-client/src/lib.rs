@@ -465,16 +465,32 @@ impl ManagementApiClient {
         timeframe: &str,
         limit: usize,
     ) -> Result<MarketCandlesDto, ApiClientError> {
+        self.market_candles_before(symbol, timeframe, limit, None)
+            .await
+    }
+
+    /// Closed candles strictly older than `before_ms` (Unix epoch ms) when provided.
+    pub async fn market_candles_before(
+        &self,
+        symbol: &str,
+        timeframe: &str,
+        limit: usize,
+        before_ms: Option<i64>,
+    ) -> Result<MarketCandlesDto, ApiClientError> {
         let path = "/api/v1/market/candles";
+        let mut params = vec![
+            ("symbol", symbol.to_owned()),
+            ("timeframe", timeframe.to_owned()),
+            ("limit", limit.to_string()),
+        ];
+        if let Some(before) = before_ms {
+            params.push(("before", before.to_string()));
+        }
         let response = self
             .http
             .get(format!("{}{path}", self.base_url))
             .bearer_auth(&self.token)
-            .query(&[
-                ("symbol", symbol.to_owned()),
-                ("timeframe", timeframe.to_owned()),
-                ("limit", limit.to_string()),
-            ])
+            .query(&params)
             .send()
             .await
             .map_err(|error| ApiClientError::Request {

@@ -63,6 +63,30 @@ impl AppView {
         cx.notify();
     }
 
+    fn maybe_load_older_candles(&mut self) {
+        if self.chart_loading_older || self.chart_no_more_history {
+            return;
+        }
+        let Some(series) = self.market_candles.as_ref() else {
+            return;
+        };
+        let total = series.candles.len();
+        let visible = total.min(self.effective_chart_limit() as usize);
+        // Trigger background fetch once the user scrolls within 30 bars of the oldest cached bar.
+        if self.chart_offset + visible + 30 < total {
+            return;
+        }
+        let Some(oldest) = series.candles.first() else {
+            return;
+        };
+        self.chart_loading_older = true;
+        let _ = self.cmd_tx.send(WorkerCommand::LoadOlderCandles {
+            symbol: series.symbol.clone(),
+            timeframe: series.timeframe.clone(),
+            before_ms: oldest.open_time.timestamp_millis(),
+        });
+    }
+
     fn pan_chart(&mut self, delta_bars: isize, cx: &mut Context<Self>) {
         let total = self
             .market_candles
@@ -79,6 +103,9 @@ impl AppView {
         .min(max_offset);
         if next != self.chart_offset {
             self.chart_offset = next;
+            if delta_bars > 0 {
+                self.maybe_load_older_candles();
+            }
             cx.notify();
         }
     }
@@ -87,6 +114,8 @@ impl AppView {
         let timeframe = self.effective_chart_timeframe();
         self.chart_symbol = Some(symbol.clone());
         self.chart_offset = 0;
+        self.chart_loading_older = false;
+        self.chart_no_more_history = false;
         self.settings.chart_symbol = symbol.clone();
         self.persist_settings();
         let _ = self
@@ -106,6 +135,8 @@ impl AppView {
                     .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
             });
         self.chart_offset = 0;
+        self.chart_loading_older = false;
+        self.chart_no_more_history = false;
         self.settings.chart_timeframe = timeframe.clone();
         self.persist_settings();
         if let Some(symbol) = symbol {
@@ -684,6 +715,9 @@ impl AppView {
                     if next != this.chart_offset {
                         this.chart_offset = next;
                         this.chart_hover_pos = Some(event.position);
+                        if delta_bars > 0 {
+                            this.maybe_load_older_candles();
+                        }
                         cx.notify();
                     }
                 } else {

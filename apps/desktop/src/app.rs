@@ -311,6 +311,8 @@ pub struct AppView {
     chart_offset: usize,
     chart_drag_start: Option<(f32, usize)>,
     chart_hover_pos: Option<gpui::Point<gpui::Pixels>>,
+    chart_loading_older: bool,
+    chart_no_more_history: bool,
     market_error: Option<String>,
     market_funding: Option<MarketFundingDto>,
     market_liquidations: Vec<MarketLiquidationDto>,
@@ -536,6 +538,8 @@ impl AppView {
             chart_offset: 0,
             chart_drag_start: None,
             chart_hover_pos: None,
+            chart_loading_older: false,
+            chart_no_more_history: false,
             market_pulse: None,
             market_error: None,
             market_funding: None,
@@ -736,9 +740,56 @@ impl AppView {
                     Err(error) => self.market_error = Some(error),
                 },
                 WorkerUpdate::MarketCandles(result) => match result {
-                    Ok(candles) => self.market_candles = Some(candles),
+                    Ok(incoming) => {
+                        if let Some(existing) = self.market_candles.as_mut()
+                            && existing.symbol == incoming.symbol
+                            && existing.timeframe == incoming.timeframe
+                        {
+                            // Preserve older paginated bars across periodic refreshes.
+                            let mut by_time: std::collections::BTreeMap<
+                                i64,
+                                tm_trading_contracts::MarketCandleDto,
+                            > = std::collections::BTreeMap::new();
+                            for c in existing.candles.iter().chain(incoming.candles.iter()) {
+                                by_time.insert(c.open_time.timestamp_millis(), c.clone());
+                            }
+                            existing.candles = by_time.into_values().collect();
+                            existing.state = incoming.state;
+                            existing.generated_at = incoming.generated_at;
+                        } else {
+                            self.market_candles = Some(incoming);
+                        }
+                    }
                     Err(error) => self.market_error = Some(error),
                 },
+                WorkerUpdate::OlderCandles(result) => {
+                    self.chart_loading_older = false;
+                    match result {
+                        Ok(older) => {
+                            if let Some(existing) = self.market_candles.as_mut()
+                                && existing.symbol == older.symbol
+                                && existing.timeframe == older.timeframe
+                            {
+                                let prev_len = existing.candles.len();
+                                let mut by_time: std::collections::BTreeMap<
+                                    i64,
+                                    tm_trading_contracts::MarketCandleDto,
+                                > = std::collections::BTreeMap::new();
+                                for c in older.candles.into_iter().chain(existing.candles.drain(..))
+                                {
+                                    by_time.insert(c.open_time.timestamp_millis(), c);
+                                }
+                                existing.candles = by_time.into_values().collect();
+                                if existing.candles.len() == prev_len {
+                                    self.chart_no_more_history = true;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.market_error = Some(error);
+                        }
+                    }
+                }
                 WorkerUpdate::Funding(funding) => self.market_funding = funding,
                 WorkerUpdate::Liquidations(list) => self.market_liquidations = list,
                 WorkerUpdate::Intelligence(intel) => self.market_intelligence = intel,

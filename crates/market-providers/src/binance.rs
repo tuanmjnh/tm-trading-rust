@@ -32,6 +32,56 @@ impl BinanceProvider {
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
+
+    /// Fetches closed candles strictly ending at or before `end_time_ms`, oldest first.
+    ///
+    /// Used for lazy historical pagination when scrolling backward past the cached window.
+    pub async fn closed_candles_before(
+        &self,
+        symbol: &str,
+        timeframe: &str,
+        limit: u32,
+        end_time_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<Candle>, ProviderError> {
+        let timeframe = crate::normalized_timeframe(timeframe)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let requested = limit.min(MAX_BARS);
+        let response = self
+            .http
+            .get(format!("{}/api/v3/klines", self.base_url))
+            .query(&[
+                ("symbol", symbol),
+                ("interval", timeframe.as_str()),
+                ("limit", &requested.to_string()),
+                ("endTime", &end_time_ms.to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|error| request_error(PROVIDER, error))?;
+        if !response.status().is_success() {
+            return Err(ProviderError::Status {
+                provider: PROVIDER,
+                status: response.status().as_u16(),
+            });
+        }
+        let payload: Value = response
+            .json()
+            .await
+            .map_err(|error| ProviderError::Payload {
+                provider: PROVIDER,
+                what: if error.is_decode() {
+                    "invalid JSON"
+                } else {
+                    "unreadable body"
+                },
+            })?;
+        let mut candles = parse_klines(symbol, &timeframe, &payload, now_ms)?;
+        candles.truncate(limit as usize);
+        Ok(candles)
+    }
 }
 
 #[async_trait]

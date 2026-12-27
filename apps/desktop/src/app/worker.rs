@@ -72,6 +72,11 @@ pub(super) enum WorkerCommand {
         symbol: String,
         timeframe: String,
     },
+    LoadOlderCandles {
+        symbol: String,
+        timeframe: String,
+        before_ms: i64,
+    },
     SetSignalsFilter {
         timeframe: String,
         limit: u32,
@@ -89,6 +94,7 @@ pub(super) enum WorkerUpdate {
     MarketOverview(Result<MarketOverviewDto, String>),
     MarketPulse(Result<MarketPulseDto, String>),
     MarketCandles(Result<MarketCandlesDto, String>),
+    OlderCandles(Result<MarketCandlesDto, String>),
     Funding(Option<MarketFundingDto>),
     Liquidations(Vec<MarketLiquidationDto>),
     Intelligence(Option<MarketIntelligenceDto>),
@@ -168,6 +174,8 @@ pub(super) fn spawn_worker(
                 let mut signals_timeframe: String = "15m".to_owned();
                 let mut signals_limit: usize = 50;
                 loop {
+                    let mut pending_select_chart: Option<(String, String)> = None;
+                    let mut pending_older_chart: Option<(String, String, i64)> = None;
                     while let Ok(command) = cmd_rx.try_recv() {
                         match command {
                             WorkerCommand::Operation {
@@ -319,18 +327,24 @@ pub(super) fn spawn_worker(
                                 }
                             }
                             WorkerCommand::SelectChart { symbol, timeframe } => {
+                                // Coalesce rapid timeframe/symbol switches so we only fetch
+                                // the latest selection and never block behind stale requests.
                                 chart_symbol = Some(symbol.clone());
                                 chart_timeframe = timeframe.clone();
-                                let _ = upd_tx.send(WorkerUpdate::MarketCandles(
-                                    client
-                                        .market_candles(
-                                            &symbol,
-                                            &chart_timeframe,
-                                            CHART_CACHE_LIMIT,
-                                        )
-                                        .await
-                                        .map_err(|e| e.to_string()),
-                                ));
+                                pending_select_chart = Some((symbol, timeframe));
+                                pending_older_chart = None;
+                            }
+                            WorkerCommand::LoadOlderCandles {
+                                symbol,
+                                timeframe,
+                                before_ms,
+                            } => {
+                                // Only keep the latest cursor request for the active series.
+                                if chart_symbol.as_deref() == Some(symbol.as_str())
+                                    && chart_timeframe == timeframe
+                                {
+                                    pending_older_chart = Some((symbol, timeframe, before_ms));
+                                }
                             }
                             WorkerCommand::SetMarketTimeframe(tf) => {
                                 market_timeframe = tf;
@@ -535,6 +549,30 @@ pub(super) fn spawn_worker(
                         watchlists_res.map_err(|e| e.to_string()),
                     ));
 
+                    if let Some((symbol, timeframe)) = pending_select_chart.take() {
+                        let _ = upd_tx.send(WorkerUpdate::MarketCandles(
+                            client
+                                .market_candles(&symbol, &timeframe, CHART_CACHE_LIMIT)
+                                .await
+                                .map_err(|e| e.to_string()),
+                        ));
+                    } else if let Some((symbol, timeframe, before_ms)) = pending_older_chart.take()
+                    {
+                        let _ = upd_tx.send(WorkerUpdate::OlderCandles(
+                            client
+                                .market_candles_before(
+                                    &symbol,
+                                    &timeframe,
+                                    CHART_CACHE_LIMIT,
+                                    Some(before_ms),
+                                )
+                                .await
+                                .map_err(|e| e.to_string()),
+                        ));
+                    }
+
+                    // Skip heavy polling while user just triggered a chart switch so
+                    // interactive timeframe changes stay responsive.
                     let (overview, pulse) = tokio::join!(
                         client.market_overview(&symbols, &market_timeframe, 60),
                         client.market_pulse(&symbols, &market_timeframe, 60)

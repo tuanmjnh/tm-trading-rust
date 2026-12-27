@@ -133,6 +133,8 @@ pub struct CandlesQuery {
     pub symbol: String,
     pub timeframe: Option<String>,
     pub limit: Option<usize>,
+    /// Optional exclusive upper bound (Unix epoch ms) for lazy historical pagination.
+    pub before: Option<i64>,
 }
 
 /// Closed candles for one symbol, oldest first. The chart draws this series; the
@@ -171,12 +173,47 @@ pub async fn market_candles(
         .cloned()
         .ok_or_else(|| ApiError::UnprocessableEntity("symbol is required".to_owned()))?;
 
+    let now = Utc::now();
+    // Lazy historical pagination: return closed candles strictly older than `before` (epoch ms).
+    if let Some(before_ms) = query.before {
+        let end_time_ms = before_ms.saturating_sub(1);
+        let mut older = Vec::new();
+        if let Ok(provider) =
+            BinanceProvider::new(BINANCE_SPOT_BASE_URL, std::time::Duration::from_secs(6))
+            && let Ok(remote) = provider
+                .closed_candles_before(
+                    &symbol,
+                    &timeframe,
+                    limit as u32,
+                    end_time_ms,
+                    now.timestamp_millis(),
+                )
+                .await
+        {
+            older = candle_series(&remote)
+                .into_iter()
+                .filter(|c| c.open_time.timestamp_millis() < before_ms)
+                .collect();
+        }
+        let state_dto = if older.is_empty() {
+            MarketStateDto::Empty
+        } else {
+            MarketStateDto::Ok
+        };
+        return Ok(Json(MarketCandlesDto {
+            generated_at: now,
+            symbol,
+            timeframe,
+            state: state_dto,
+            candles: older,
+        }));
+    }
+
     let candles = state
         .candles
         .recent(&symbol, &timeframe, limit)
         .await
         .map_err(ApiError::from)?;
-    let now = Utc::now();
     if candles.len() < limit && timeframe != DEFAULT_TIMEFRAME && timeframe_ms > 60_000 {
         let factor = (timeframe_ms / 60_000).max(1) as usize;
         let source_limit = limit.saturating_mul(factor).min(10_000);
