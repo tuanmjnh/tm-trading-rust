@@ -794,6 +794,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Khởi động API & dịch vụ",
     ),
     (
+        "settings.restart_all",
+        "Restart API & services",
+        "Khởi động lại API & dịch vụ",
+    ),
+    (
         "settings.stop_all",
         "Stop API & services",
         "Dừng API & dịch vụ",
@@ -807,6 +812,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "settings.stack_starting",
         "Starting local API, Host Agent, and workers...",
         "Đang khởi động API cục bộ, Host Agent và các worker...",
+    ),
+    (
+        "settings.stack_restarting",
+        "Restarting local API, Host Agent, and workers...",
+        "Đang khởi động lại API cục bộ, Host Agent và các worker...",
     ),
     (
         "settings.stack_stopping",
@@ -889,6 +899,16 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     ("services_mgr.core_section", "Core services", "Dịch vụ lõi"),
     ("services_mgr.tail_log", "Tail {} log", "Xem log {}"),
+    (
+        "services_mgr.copy_pid",
+        "Copy PID ({})",
+        "Sao chép PID ({})",
+    ),
+    (
+        "services_mgr.pid_copied",
+        "Copied PID {} to clipboard",
+        "Đã sao chép PID {}",
+    ),
     (
         "services_mgr.retry_blocked",
         "Retry blocked",

@@ -1257,6 +1257,26 @@ impl AppView {
         cx.notify();
     }
 
+    pub(in crate::app) fn restart_local_stack(&mut self, cx: &mut Context<Self>) {
+        let lang = self.settings.language;
+        if !crate::services::local_stack::is_loopback_api_url(&self.current_api_url()) {
+            self.push_toast(ToastKind::Warning, t(lang, "settings.stack_remote_only"));
+            cx.notify();
+            return;
+        }
+        match crate::services::local_stack::restart_local_stack(
+            self.settings.hide_console,
+            self.settings.powershell_mode,
+        ) {
+            Ok(()) => {
+                self.auto_start_attempted = true;
+                self.push_toast(ToastKind::Info, t(lang, "settings.stack_restarting"));
+            }
+            Err(err) => self.push_toast(ToastKind::Danger, err),
+        }
+        cx.notify();
+    }
+
     pub(in crate::app) fn request_stop_local_stack(&mut self, cx: &mut Context<Self>) {
         if !crate::services::local_stack::is_loopback_api_url(&self.current_api_url()) {
             let lang = self.settings.language;

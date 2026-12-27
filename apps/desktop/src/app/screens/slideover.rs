@@ -1,7 +1,8 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Role, deferred, div,
-    prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, FontWeight, MouseButton, MouseDownEvent, Role,
+    deferred, div, prelude::*, px,
 };
+use gpui_kit::component::Disableable as _;
 
 use super::super::helpers::*;
 use super::super::worker::WorkerCommand;
@@ -45,26 +46,46 @@ impl AppView {
                     super::super::ConnectionState::Disconnected(_) => theme.danger,
                 };
 
-                let mut api_actions = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
-                    .flex_wrap();
+                let any_running = !self.local_processes.is_empty()
+                    || matches!(self.connection, super::super::ConnectionState::Connected);
+                let mut api_actions = div().flex().items_center().justify_end().gap(px(4.));
                 if is_loopback {
                     api_actions = api_actions
                         .child(
-                            widgets::button("mgr-start-all", t(lang, "settings.start_all"), &theme)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                            widgets::icon_button(
+                                "mgr-start-all",
+                                Icon::Rocket,
+                                t(lang, "settings.start_all"),
+                                &theme,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _w, cx| {
                                     this.start_local_stack(cx);
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            widgets::danger_button(
+                            widgets::icon_button(
+                                "mgr-restart-all",
+                                Icon::RefreshCw,
+                                t(lang, "settings.restart_all"),
+                                &theme,
+                            )
+                            .disabled(!any_running)
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _w, cx| {
+                                    this.restart_local_stack(cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            widgets::icon_button(
                                 "mgr-stop-all",
+                                Icon::CircleX,
                                 t(lang, "settings.stop_all"),
                                 &theme,
                             )
+                            .disabled(!any_running)
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _w, cx| {
                                     this.request_stop_local_stack(cx);
@@ -87,15 +108,33 @@ impl AppView {
                     None,
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(10.))
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
                         .w_full()
-                        .child(setting_row(
-                            &theme,
-                            api_url,
-                            widgets::badge(conn_label, conn_color, theme.surface_hover, &theme)
-                                .into_any_element(),
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(theme.text)
+                                        .child(api_url),
+                                )
+                                .child(widgets::badge(
+                                    conn_label,
+                                    conn_color,
+                                    theme.surface_hover,
+                                    &theme,
+                                )),
+                        )
                         .child(api_actions),
                 );
 
@@ -191,30 +230,26 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(2.));
-                        if is_loopback {
-                            menu_panel = menu_panel
-                                .child(dropdown_menu::menu_item(
-                                    ("mgr-core-start", c_idx),
-                                    t(lang, "settings.start_all"),
-                                    theme.success,
-                                    &theme,
-                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
-                                        this.open_service_menu = None;
-                                        this.service_menu_pos = None;
-                                        this.start_local_stack(cx);
-                                    }),
-                                ))
-                                .child(dropdown_menu::menu_item(
-                                    ("mgr-core-stop", c_idx),
-                                    t(lang, "settings.stop_all"),
-                                    theme.danger,
-                                    &theme,
-                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
-                                        this.open_service_menu = None;
-                                        this.service_menu_pos = None;
-                                        this.request_stop_local_stack(cx);
-                                    }),
-                                ));
+                        if let Some(pid) = proc_info.as_ref().map(|p| p.pid) {
+                            menu_panel = menu_panel.child(dropdown_menu::menu_item(
+                                ("mgr-core-copy-pid", c_idx),
+                                t(lang, "services_mgr.copy_pid").replace("{}", &pid.to_string()),
+                                theme.text,
+                                &theme,
+                                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                    this.open_service_menu = None;
+                                    this.service_menu_pos = None;
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        pid.to_string(),
+                                    ));
+                                    this.push_toast(
+                                        super::super::ToastKind::Info,
+                                        t(lang, "services_mgr.pid_copied")
+                                            .replace("{}", &pid.to_string()),
+                                    );
+                                    cx.notify();
+                                }),
+                            ));
                         }
                         menu_panel =
                             menu_panel.child(dropdown_menu::menu_item(

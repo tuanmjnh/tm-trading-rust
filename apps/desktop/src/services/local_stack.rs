@@ -292,6 +292,82 @@ pub fn stop_local_stack(hide_console: bool, powershell_mode: PowerShellMode) -> 
     }
 }
 
+/// Restarts the local stack sequentially in the background (stop -> wait -> start
+/// without opening a second Desktop window).
+pub fn restart_local_stack(
+    hide_console: bool,
+    powershell_mode: PowerShellMode,
+) -> Result<(), String> {
+    let scripts_dir = find_scripts_dir()
+        .ok_or_else(|| "Could not locate scripts directory next to workspace or app".to_owned())?;
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let stop_script = scripts_dir.join("stop-all-services.ps1");
+        let start_script = scripts_dir.join("start-all-services.ps1");
+        if !stop_script.is_file() || !start_script.is_file() {
+            return Err(format!(
+                "Restart scripts not found in {}",
+                scripts_dir.display()
+            ));
+        }
+        let shell = resolve_powershell(powershell_mode)?;
+        let window_style = if hide_console { "Hidden" } else { "Normal" };
+        let stop_esc = stop_script.display().to_string().replace('\'', "''");
+        let start_esc = start_script.display().to_string().replace('\'', "''");
+        let ps_cmd =
+            format!("& '{stop_esc}'; Start-Sleep -Milliseconds 500; & '{start_esc}' -NoDesktop");
+        let mut cmd = Command::new(shell);
+        cmd.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            window_style,
+            "-Command",
+            &ps_cmd,
+        ]);
+        if hide_console {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let mut command = {
+        let _ = (hide_console, powershell_mode);
+        let stop_script = scripts_dir.join("stop-all-services.sh");
+        let start_script = scripts_dir.join("start-all-services.sh");
+        if !stop_script.is_file() || !start_script.is_file() {
+            return Err(format!(
+                "Restart scripts not found in {}",
+                scripts_dir.display()
+            ));
+        }
+        let sh_cmd = format!(
+            "sh '{}' && sleep 0.5 && sh '{}' --no-desktop",
+            stop_script.display(),
+            start_script.display()
+        );
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &sh_cmd]);
+        cmd
+    };
+
+    if hide_console {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("Failed to restart local stack: {err}"))
+}
+
 /// Live resource snapshot for one running `tm-trading-*` process.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalProcessInfo {
