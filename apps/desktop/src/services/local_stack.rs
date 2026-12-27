@@ -292,9 +292,112 @@ pub fn stop_local_stack(hide_console: bool, powershell_mode: PowerShellMode) -> 
     }
 }
 
+/// Live resource snapshot for one running `tm-trading-*` process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalProcessInfo {
+    /// Executable base name without `.exe` (e.g. `tm-trading-market-worker`).
+    pub name: String,
+    pub pid: u32,
+    pub memory_mb: f64,
+    pub cpu_secs: f64,
+}
+
+/// Static catalog of all known TM Trading worker definition IDs so the UI can
+/// display the full fleet even before the Management API or Agent connects.
+pub const KNOWN_WORKERS: [&str; 6] = [
+    "sample-worker",
+    "market-worker",
+    "research-worker",
+    "news-worker",
+    "ai-worker",
+    "notification-worker",
+];
+
+/// Parses the JSON output of `Get-Process ... | ConvertTo-Json -Compress`,
+/// handling both a single object and an array of objects.
+pub fn parse_process_json(raw: &str) -> Vec<LocalProcessInfo> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    let items: Vec<&serde_json::Value> = match &value {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(_) => vec![&value],
+        _ => return Vec::new(),
+    };
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let name = item.get("ProcessName")?.as_str()?.to_owned();
+            let pid = item.get("Id")?.as_u64()? as u32;
+            let memory_mb = item.get("MemMB").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let cpu_secs = item.get("CpuSecs").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            Some(LocalProcessInfo {
+                name,
+                pid,
+                memory_mb,
+                cpu_secs,
+            })
+        })
+        .collect()
+}
+
+/// Scans running `tm-trading-*` processes on the local machine with PID, RAM,
+/// and cumulative CPU time. Safe to call from a blocking background task.
+pub fn scan_local_processes(powershell_mode: PowerShellMode) -> Vec<LocalProcessInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let Ok(shell) = resolve_powershell(powershell_mode) else {
+            return Vec::new();
+        };
+        let script = "Get-Process -Name 'tm-trading-*' -ErrorAction SilentlyContinue | Select-Object ProcessName, Id, @{N='MemMB';E={[math]::Round($_.WorkingSet64/1MB,1)}}, @{N='CpuSecs';E={[math]::Round([double]$_.CPU,1)}} | ConvertTo-Json -Compress";
+        let Ok(output) = Command::new(shell)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        parse_process_json(&String::from_utf8_lossy(&output.stdout))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = powershell_mode;
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_single_and_array_process_json() {
+        let single = r#"{"ProcessName":"tm-trading-agent","Id":1234,"MemMB":12.5,"CpuSecs":3.2}"#;
+        let parsed = parse_process_json(single);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "tm-trading-agent");
+        assert_eq!(parsed[0].pid, 1234);
+        assert_eq!(parsed[0].memory_mb, 12.5);
+        assert_eq!(parsed[0].cpu_secs, 3.2);
+
+        let arr = r#"[{"ProcessName":"tm-trading-market-worker","Id":5678,"MemMB":24.0,"CpuSecs":10.1},{"ProcessName":"tm-trading-api","Id":90,"MemMB":40.2,"CpuSecs":5.0}]"#;
+        let parsed_arr = parse_process_json(arr);
+        assert_eq!(parsed_arr.len(), 2);
+        assert_eq!(parsed_arr[0].pid, 5678);
+        assert_eq!(parsed_arr[1].name, "tm-trading-api");
+
+        assert!(parse_process_json("").is_empty());
+    }
 
     #[test]
     fn detects_loopback_urls() {

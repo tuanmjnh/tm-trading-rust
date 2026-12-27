@@ -8,7 +8,7 @@ use super::super::worker::WorkerCommand;
 use super::super::{AppView, SlideoverKind};
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
-use crate::components::{alert, dropdown_menu, empty_state, widgets};
+use crate::components::{alert, dropdown_menu, widgets};
 use crate::i18n::t;
 use tm_trading_contracts::OperationActionDto;
 
@@ -99,62 +99,328 @@ impl AppView {
                         .child(api_actions),
                 );
 
-                let mut svc_list = div().flex().flex_col().gap(px(6.)).w_full();
-                if self.services.is_empty() {
-                    svc_list = svc_list.child(empty_state::view(
-                        Icon::Blocks,
-                        t(lang, "empty.services"),
-                        t(lang, "empty.services_hint"),
-                        None,
-                        &theme,
-                    ));
-                } else {
-                    for (idx, svc) in self.services.clone().into_iter().enumerate() {
-                        let instance_id = svc.service_instance_id.clone();
-                        let def_id = svc.service_definition_id.clone();
-                        let is_open =
-                            self.open_service_menu.as_deref() == Some(instance_id.as_str());
-                        let menu_pos = if is_open { self.service_menu_pos } else { None };
-                        let id_for_right = instance_id.clone();
-                        let id_for_btn = instance_id.clone();
+                let find_proc = |exe_name: &str| {
+                    self.local_processes
+                        .iter()
+                        .find(|p| p.name.eq_ignore_ascii_case(exe_name))
+                        .cloned()
+                };
 
-                        let trigger = div()
-                            .id(("mgr-svc-more", idx))
-                            .role(Role::Button)
-                            .aria_label("Service actions")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(28.))
-                            .rounded(theme.r(6.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.surface_hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                                this.service_menu_pos = None;
-                                this.open_service_menu = if this.open_service_menu.as_deref()
-                                    == Some(id_for_btn.as_str())
-                                {
+                // Core local daemons (Management API & Host Agent) with live PID/RAM/CPU
+                // and right-click / `⋮` context menu.
+                let mut core_list = div().flex().flex_col().gap(px(6.)).w_full();
+                for (c_idx, (menu_key, display_name, exe_name, log_file, log_title)) in [
+                    (
+                        "core:management-api",
+                        "Management API",
+                        "tm-trading-management-api",
+                        "api.log",
+                        "TM Trading API Log",
+                    ),
+                    (
+                        "core:agent",
+                        "Host Agent",
+                        "tm-trading-agent",
+                        "agent.log",
+                        "TM Trading Agent Log",
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let proc_info = find_proc(exe_name);
+                    let is_running = proc_info.is_some();
+                    let metrics = match &proc_info {
+                        Some(p) => format!(
+                            "PID {} · RAM {:.1} MB · CPU {:.1}s",
+                            p.pid, p.memory_mb, p.cpu_secs
+                        ),
+                        None => t(lang, "state.stopped").to_owned(),
+                    };
+                    let badge_label = if is_running {
+                        t(lang, "state.running")
+                    } else {
+                        t(lang, "state.stopped")
+                    };
+                    let badge_color = if is_running {
+                        theme.success
+                    } else {
+                        theme.muted
+                    };
+                    let is_open = self.open_service_menu.as_deref() == Some(menu_key);
+                    let menu_pos = if is_open { self.service_menu_pos } else { None };
+                    let trigger = div()
+                        .id(("mgr-core-more", c_idx))
+                        .role(Role::Button)
+                        .aria_label("Core service actions")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(theme.r(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.surface_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.service_menu_pos = None;
+                            this.open_service_menu =
+                                if this.open_service_menu.as_deref() == Some(menu_key) {
                                     None
                                 } else {
-                                    Some(id_for_btn.clone())
+                                    Some(menu_key.to_owned())
                                 };
-                                cx.notify();
-                            }))
-                            .child(crate::components::icons::icon(
-                                Icon::Ellipsis,
-                                14.,
-                                theme.muted,
+                            cx.notify();
+                        }))
+                        .child(crate::components::icons::icon(
+                            Icon::Ellipsis,
+                            14.,
+                            theme.muted,
+                        ));
+                    let mut more_wrap = div().relative().flex_none().child(trigger);
+                    if is_open {
+                        let mut menu_panel = div()
+                            .w(px(200.))
+                            .p(px(4.))
+                            .bg(theme.surface)
+                            .border_1()
+                            .border_color(theme.border_strong)
+                            .rounded(theme.r(8.))
+                            .when(theme.shadows_enabled, |s| s.shadow_lg())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.));
+                        if is_loopback {
+                            menu_panel = menu_panel
+                                .child(dropdown_menu::menu_item(
+                                    ("mgr-core-start", c_idx),
+                                    t(lang, "settings.start_all"),
+                                    theme.success,
+                                    &theme,
+                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                        this.open_service_menu = None;
+                                        this.service_menu_pos = None;
+                                        this.start_local_stack(cx);
+                                    }),
+                                ))
+                                .child(dropdown_menu::menu_item(
+                                    ("mgr-core-stop", c_idx),
+                                    t(lang, "settings.stop_all"),
+                                    theme.danger,
+                                    &theme,
+                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                        this.open_service_menu = None;
+                                        this.service_menu_pos = None;
+                                        this.request_stop_local_stack(cx);
+                                    }),
+                                ));
+                        }
+                        menu_panel =
+                            menu_panel.child(dropdown_menu::menu_item(
+                                ("mgr-core-log", c_idx),
+                                t(lang, "diagnostics.tail_api_log").replace("API", display_name),
+                                theme.text,
+                                &theme,
+                                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                    this.open_service_menu = None;
+                                    this.service_menu_pos = None;
+                                    let log = crate::services::local_stack::find_app_root()
+                                        .map(|root| root.join("logs").join(log_file))
+                                        .unwrap_or_else(|| {
+                                            std::path::PathBuf::from("logs").join(log_file)
+                                        });
+                                    if let Err(err) =
+                                        crate::services::local_stack::open_log_tail_window(
+                                            &log,
+                                            log_title,
+                                            this.settings.powershell_mode,
+                                        )
+                                    {
+                                        this.push_toast(super::super::ToastKind::Danger, err);
+                                        cx.notify();
+                                    }
+                                }),
                             ));
+                        more_wrap = more_wrap.child(
+                            deferred(dropdown_menu::anchored_at(menu_pos).child(menu_panel))
+                                .with_priority(800),
+                        );
+                    }
+                    core_list = core_list.child(
+                        div()
+                            .id(("mgr-core-row", c_idx))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(theme.r(8.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface)
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _w, cx| {
+                                    this.open_service_menu = Some(menu_key.to_owned());
+                                    this.service_menu_pos = Some(event.position);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text)
+                                            .child(display_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(10.))
+                                            .text_color(theme.muted)
+                                            .child(metrics),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(widgets::badge(
+                                        badge_label,
+                                        badge_color,
+                                        theme.surface_hover,
+                                        &theme,
+                                    ))
+                                    .child(more_wrap),
+                            ),
+                    );
+                }
 
-                        let mut more_wrap = div().relative().flex_none().child(trigger);
-                        if is_open {
+                // Always show all known workers merged with live API snapshots and local
+                // OS process metrics (PID / RAM / CPU).
+                let mut svc_defs: Vec<String> = crate::services::local_stack::KNOWN_WORKERS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect();
+                for svc in &self.services {
+                    if !svc_defs.iter().any(|d| d == &svc.service_definition_id) {
+                        svc_defs.push(svc.service_definition_id.clone());
+                    }
+                }
+                let mut svc_list = div().flex().flex_col().gap(px(6.)).w_full();
+                for (idx, def_id) in svc_defs.iter().enumerate() {
+                    let api_svc = self
+                        .services
+                        .iter()
+                        .find(|s| &s.service_definition_id == def_id)
+                        .cloned();
+                    let proc_info = find_proc(&format!("tm-trading-{def_id}"));
+                    let menu_key = api_svc
+                        .as_ref()
+                        .map(|s| s.service_instance_id.clone())
+                        .unwrap_or_else(|| format!("worker:{def_id}"));
+                    let is_open = self.open_service_menu.as_deref() == Some(menu_key.as_str());
+                    let menu_pos = if is_open { self.service_menu_pos } else { None };
+                    let key_for_right = menu_key.clone();
+                    let key_for_btn = menu_key.clone();
+
+                    let (badge_text, badge_col, state_line) = match (&api_svc, &proc_info) {
+                        (Some(svc), Some(p)) => (
+                            readiness_label(svc.readiness, lang).to_owned(),
+                            readiness_color(&theme, svc.readiness),
+                            format!(
+                                "{} · PID {} · RAM {:.1} MB · CPU {:.1}s",
+                                observed_state_label(svc.observed_state.as_str(), lang),
+                                p.pid,
+                                p.memory_mb,
+                                p.cpu_secs
+                            ),
+                        ),
+                        (Some(svc), None) => (
+                            readiness_label(svc.readiness, lang).to_owned(),
+                            readiness_color(&theme, svc.readiness),
+                            observed_state_label(svc.observed_state.as_str(), lang),
+                        ),
+                        (None, Some(p)) => (
+                            t(lang, "state.running").to_owned(),
+                            theme.success,
+                            format!(
+                                "PID {} · RAM {:.1} MB · CPU {:.1}s",
+                                p.pid, p.memory_mb, p.cpu_secs
+                            ),
+                        ),
+                        (None, None) => (
+                            t(lang, "state.stopped").to_owned(),
+                            theme.muted,
+                            t(lang, "state.stopped").to_owned(),
+                        ),
+                    };
+
+                    let trigger = div()
+                        .id(("mgr-svc-more", idx))
+                        .role(Role::Button)
+                        .aria_label("Service actions")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(theme.r(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.surface_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.service_menu_pos = None;
+                            this.open_service_menu = if this.open_service_menu.as_deref()
+                                == Some(key_for_btn.as_str())
+                            {
+                                None
+                            } else {
+                                Some(key_for_btn.clone())
+                            };
+                            cx.notify();
+                        }))
+                        .child(crate::components::icons::icon(
+                            Icon::Ellipsis,
+                            14.,
+                            theme.muted,
+                        ));
+
+                    let mut more_wrap = div().relative().flex_none().child(trigger);
+                    if is_open {
+                        let mut menu_panel = div()
+                            .w(px(200.))
+                            .p(px(4.))
+                            .bg(theme.surface)
+                            .border_1()
+                            .border_color(theme.border_strong)
+                            .rounded(theme.r(8.))
+                            .when(theme.shadows_enabled, |s| s.shadow_lg())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.));
+                        if let Some(svc) = &api_svc {
                             let mk_item =
                                 |suffix: &'static str,
                                  label_key: &'static str,
                                  color,
                                  action: OperationActionDto| {
-                                    let iid = instance_id.clone();
-                                    let did = def_id.clone();
+                                    let iid = svc.service_instance_id.clone();
+                                    let did = svc.service_definition_id.clone();
                                     dropdown_menu::menu_item(
                                         (suffix, idx),
                                         t(lang, label_key),
@@ -172,20 +438,7 @@ impl AppView {
                                         }),
                                     )
                                 };
-                            let mut menu_panel = div()
-                                .w(px(190.))
-                                .p(px(4.))
-                                .bg(theme.surface)
-                                .border_1()
-                                .border_color(theme.border_strong)
-                                .rounded(theme.r(8.))
-                                .when(theme.shadows_enabled, |s| s.shadow_lg())
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
+                            menu_panel = menu_panel
                                 .child(mk_item(
                                     "mgr-start",
                                     "service.start",
@@ -212,88 +465,113 @@ impl AppView {
                                     OperationActionDto::ClearRetryBlock,
                                 ));
                             }
-                            more_wrap = more_wrap.child(
-                                deferred(dropdown_menu::anchored_at(menu_pos).child(menu_panel))
-                                    .with_priority(800),
-                            );
-                        }
-
-                        svc_list = svc_list.child(
-                            div()
-                                .id(("mgr-svc-row", idx))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(10.))
-                                .px(px(10.))
-                                .py(px(8.))
-                                .rounded(theme.r(8.))
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(theme.surface)
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseDownEvent, _w, cx| {
-                                        this.open_service_menu = Some(id_for_right.clone());
-                                        this.service_menu_pos = Some(event.position);
-                                        cx.stop_propagation();
-                                        cx.notify();
+                        } else if is_loopback {
+                            menu_panel = menu_panel
+                                .child(dropdown_menu::menu_item(
+                                    ("mgr-offline-start", idx),
+                                    t(lang, "settings.start_all"),
+                                    theme.success,
+                                    &theme,
+                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                        this.open_service_menu = None;
+                                        this.service_menu_pos = None;
+                                        this.start_local_stack(cx);
                                     }),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.))
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(12.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text)
-                                                .child(short_service_name(
-                                                    &svc.service_definition_id,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(10.))
-                                                .text_color(theme.muted)
-                                                .child(format!(
-                                                    "{} · {}",
-                                                    observed_state_label(
-                                                        svc.observed_state.as_str(),
-                                                        lang
-                                                    ),
-                                                    readiness_label(svc.readiness, lang)
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .child(widgets::badge(
-                                            readiness_label(svc.readiness, lang),
-                                            readiness_color(&theme, svc.readiness),
-                                            theme.surface_hover,
-                                            &theme,
-                                        ))
-                                        .child(more_wrap),
-                                ),
+                                ))
+                                .child(dropdown_menu::menu_item(
+                                    ("mgr-offline-stop", idx),
+                                    t(lang, "settings.stop_all"),
+                                    theme.danger,
+                                    &theme,
+                                    cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                        this.open_service_menu = None;
+                                        this.service_menu_pos = None;
+                                        this.request_stop_local_stack(cx);
+                                    }),
+                                ));
+                        }
+                        more_wrap = more_wrap.child(
+                            deferred(dropdown_menu::anchored_at(menu_pos).child(menu_panel))
+                                .with_priority(800),
                         );
                     }
+
+                    svc_list = svc_list.child(
+                        div()
+                            .id(("mgr-svc-row", idx))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(theme.r(8.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface)
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _w, cx| {
+                                    this.open_service_menu = Some(key_for_right.clone());
+                                    this.service_menu_pos = Some(event.position);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text)
+                                            .child(short_service_name(def_id)),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(10.))
+                                            .text_color(theme.muted)
+                                            .child(state_line),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(widgets::badge(
+                                        badge_text,
+                                        badge_col,
+                                        theme.surface_hover,
+                                        &theme,
+                                    ))
+                                    .child(more_wrap),
+                            ),
+                    );
                 }
 
+                let running_workers = svc_defs
+                    .iter()
+                    .filter(|def_id| {
+                        find_proc(&format!("tm-trading-{def_id}")).is_some()
+                            || self.services.iter().any(|s| {
+                                &s.service_definition_id == *def_id
+                                    && s.observed_state.as_str() == "RUNNING"
+                            })
+                    })
+                    .count();
                 let services_panel = panel(
                     &theme,
                     t(lang, "services_mgr.services_section"),
-                    Some(format!("{}", self.services.len())),
+                    Some(format!("{running_workers}/{}", svc_defs.len())),
                     None,
                     svc_list,
                 );
@@ -304,7 +582,9 @@ impl AppView {
                     .gap(px(14.))
                     .w_full()
                     .child(api_panel)
+                    .child(core_list)
                     .child(services_panel)
+                    .into_any_element()
                     .into_any_element()
             }
             SlideoverKind::Research(_) => {

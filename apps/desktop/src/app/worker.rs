@@ -82,6 +82,7 @@ pub(super) enum WorkerCommand {
 pub(super) enum WorkerUpdate {
     Connection(ConnectionState),
     Services(Vec<ServiceSnapshot>),
+    LocalProcesses(Vec<crate::services::local_stack::LocalProcessInfo>),
     Summary(Result<DashboardSummaryDto, String>),
     RefreshedAt(String),
     Watchlists(Result<Vec<WatchlistDto>, String>),
@@ -697,6 +698,14 @@ pub(super) fn spawn_worker(
                     let _ = upd_tx.send(WorkerUpdate::RefreshedAt(
                         Local::now().format("%H:%M:%S").to_string(),
                     ));
+                    let local_procs = tokio::task::spawn_blocking(|| {
+                        crate::services::local_stack::scan_local_processes(
+                            crate::services::settings::PowerShellMode::Auto,
+                        )
+                    })
+                    .await
+                    .unwrap_or_default();
+                    let _ = upd_tx.send(WorkerUpdate::LocalProcesses(local_procs));
                     tokio::time::sleep(Duration::from_secs(REFRESH_INTERVAL)).await;
                 }
             });

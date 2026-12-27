@@ -297,6 +297,7 @@ pub struct AppView {
     connection: ConnectionState,
     refreshed_at: Option<String>,
     services: Vec<ServiceSnapshot>,
+    local_processes: Vec<crate::services::local_stack::LocalProcessInfo>,
     summary: Option<DashboardSummaryDto>,
     summary_error: Option<String>,
     operation: Option<OperationResponse>,
@@ -518,6 +519,7 @@ impl AppView {
             connection: ConnectionState::Connecting,
             refreshed_at: None,
             services: Vec::new(),
+            local_processes: Vec::new(),
             summary: None,
             summary_error: None,
             operation: None,
@@ -698,6 +700,7 @@ impl AppView {
                     }
                 }
                 WorkerUpdate::Services(list) => self.services = list,
+                WorkerUpdate::LocalProcesses(list) => self.local_processes = list,
                 WorkerUpdate::Summary(result) => match result {
                     Ok(summary) => {
                         self.summary = Some(summary);
