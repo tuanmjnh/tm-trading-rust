@@ -15,7 +15,8 @@ use tm_trading_domain::{
     build_funding_alert, estimate_liquidation_zones, evaluate_funding, normalize_symbols,
 };
 use tm_trading_market_providers::{
-    BINANCE_FUTURES_BASE_URL, fetch_open_interest, fetch_premium_index, timeframe_millis,
+    BINANCE_FUTURES_BASE_URL, BINANCE_SPOT_BASE_URL, BinanceProvider, MarketDataProvider,
+    fetch_open_interest, fetch_premium_index, timeframe_millis,
 };
 use tm_trading_research_engine::Bar;
 use tm_trading_research_engine::intelligence::{
@@ -171,16 +172,33 @@ pub async fn market_candles(
         .await
         .map_err(ApiError::from)?;
     let now = Utc::now();
-    if candles.is_empty() && timeframe != DEFAULT_TIMEFRAME && timeframe_ms > 60_000 {
+    if candles.len() < limit && timeframe != DEFAULT_TIMEFRAME && timeframe_ms > 60_000 {
         let factor = (timeframe_ms / 60_000).max(1) as usize;
-        let source_limit = limit.saturating_mul(factor).min(2_000);
+        let source_limit = limit.saturating_mul(factor).min(10_000);
         let base_candles = state
             .candles
             .recent(&symbol, DEFAULT_TIMEFRAME, source_limit)
             .await
             .map_err(ApiError::from)?;
-        let base_series = candle_series(&base_candles);
-        let aggregated = aggregate_series(&base_series, timeframe_ms, limit);
+        let mut combined = candle_series(&candles);
+        combined.extend(candle_series(&base_candles));
+        let mut aggregated = aggregate_series(&combined, timeframe_ms, limit);
+
+        // When local history is still shorter than requested (common on 1h/4h/1d/1w),
+        // supplement with read-only closed public klines from Binance.
+        if aggregated.len() < limit
+            && let Ok(provider) =
+                BinanceProvider::new(BINANCE_SPOT_BASE_URL, std::time::Duration::from_secs(5))
+            && let Ok(remote) = provider
+                .closed_candles(&symbol, &timeframe, limit as u32, now.timestamp_millis())
+                .await
+            && !remote.is_empty()
+        {
+            let remote_dtos = candle_series(&remote);
+            aggregated.extend(remote_dtos);
+            aggregated = aggregate_series(&aggregated, timeframe_ms, limit);
+        }
+
         let state_dto = if aggregated.is_empty() {
             MarketStateDto::Empty
         } else {

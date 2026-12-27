@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Role, ScrollDelta, ScrollEvent, SharedString, div,
-    prelude::*, px,
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Role, ScrollDelta, ScrollEvent, SharedString, div, prelude::*, px,
 };
 use gpui_kit::component::chart::{BarChart, CandlestickChart, LineChart};
 
@@ -58,9 +58,30 @@ impl AppView {
         cx.notify();
     }
 
+    fn pan_chart(&mut self, delta_bars: isize, cx: &mut Context<Self>) {
+        let total = self
+            .market_candles
+            .as_ref()
+            .map(|s| s.candles.len())
+            .unwrap_or(0);
+        let visible = total.min(self.effective_chart_limit() as usize);
+        let max_offset = total.saturating_sub(visible);
+        let next = if delta_bars >= 0 {
+            self.chart_offset.saturating_add(delta_bars as usize)
+        } else {
+            self.chart_offset.saturating_sub(delta_bars.unsigned_abs())
+        }
+        .min(max_offset);
+        if next != self.chart_offset {
+            self.chart_offset = next;
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn select_chart_symbol(&mut self, symbol: String, cx: &mut Context<Self>) {
         let timeframe = self.effective_chart_timeframe();
         self.chart_symbol = Some(symbol.clone());
+        self.chart_offset = 0;
         self.settings.chart_symbol = symbol.clone();
         self.persist_settings();
         let _ = self
@@ -79,6 +100,7 @@ impl AppView {
                     .as_ref()
                     .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
             });
+        self.chart_offset = 0;
         self.settings.chart_timeframe = timeframe.clone();
         self.persist_settings();
         if let Some(symbol) = symbol {
@@ -424,6 +446,83 @@ impl AppView {
             }))
             .child(vol_label);
 
+        let chart_offset = self.chart_offset;
+        let pan_controls = div()
+            .flex()
+            .flex_row()
+            .gap(px(4.))
+            .child(
+                div()
+                    .id("chart-pan-left")
+                    .role(Role::Button)
+                    .aria_label("Pan older")
+                    .flex_none()
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(11.))
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        let step = (this.effective_chart_limit() / 4).max(5) as isize;
+                        this.pan_chart(step, cx);
+                    }))
+                    .child("‹"),
+            )
+            .child(
+                div()
+                    .id("chart-pan-right")
+                    .role(Role::Button)
+                    .aria_label("Pan newer")
+                    .flex_none()
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(11.))
+                    .text_color(if chart_offset > 0 {
+                        theme.text
+                    } else {
+                        theme.muted
+                    })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        let step = (this.effective_chart_limit() / 4).max(5) as isize;
+                        this.pan_chart(-step, cx);
+                    }))
+                    .child("›"),
+            )
+            .when(chart_offset > 0, |row| {
+                row.child(
+                    div()
+                        .id("chart-pan-latest")
+                        .role(Role::Button)
+                        .flex_none()
+                        .px(px(7.))
+                        .py(px(3.))
+                        .rounded(theme.r(5.))
+                        .border_1()
+                        .border_color(theme.accent)
+                        .bg(theme.surface_hover)
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                            this.chart_offset = 0;
+                            cx.notify();
+                        }))
+                        .child("Latest →"),
+                )
+            });
+
         let toolbar = div()
             .flex()
             .flex_row()
@@ -439,9 +538,10 @@ impl AppView {
                     .flex_row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(8.))
                     .child(tf_picker)
                     .child(limit_picker)
+                    .child(pan_controls)
                     .child(zoom_controls)
                     .child(vol_toggle)
                     .child(mode_picker),
@@ -468,9 +568,15 @@ impl AppView {
                 .into_any_element();
         };
 
-        let visible_len = series.candles.len().min(active_limit as usize);
-        let visible_start = series.candles.len().saturating_sub(visible_len);
-        let visible_candles: Vec<MarketCandleDto> = series.candles[visible_start..].to_vec();
+        let total_bars = series.candles.len();
+        let visible_len = total_bars.min(active_limit as usize);
+        let max_offset = total_bars.saturating_sub(visible_len);
+        let effective_offset = self.chart_offset.min(max_offset);
+        self.chart_offset = effective_offset;
+        let visible_end = total_bars.saturating_sub(effective_offset);
+        let visible_start = visible_end.saturating_sub(visible_len);
+        let visible_candles: Vec<MarketCandleDto> =
+            series.candles[visible_start..visible_end].to_vec();
         let first_open = visible_candles
             .first()
             .map(|candle| candle.open)
@@ -706,18 +812,66 @@ impl AppView {
             .gap(px(8.))
             .w_full()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _w, cx| {
-                if !event.modifiers.control {
-                    return;
-                }
                 let dy = match event.delta {
                     ScrollDelta::Lines(point) => point.y,
                     ScrollDelta::Pixels(point) => point.y.as_f32(),
                 };
-                if dy.abs() > 0.01 {
+                if dy.abs() <= 0.01 {
+                    return;
+                }
+                if event.modifiers.control {
                     cx.stop_propagation();
                     this.zoom_chart(dy > 0.0, cx);
+                } else if event.modifiers.shift {
+                    cx.stop_propagation();
+                    let step = (this.effective_chart_limit() / 10).max(2) as isize;
+                    this.pan_chart(if dy > 0.0 { step } else { -step }, cx);
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _w, cx| {
+                    this.chart_drag_start = Some((event.position.x.as_f32(), this.chart_offset));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _w, cx| {
+                let Some((start_x, start_offset)) = this.chart_drag_start else {
+                    return;
+                };
+                let dx = event.position.x.as_f32() - start_x;
+                let px_per_bar = (900.0 / this.effective_chart_limit().max(15) as f32).max(4.0);
+                let delta_bars = (dx / px_per_bar).round() as isize;
+                let total = this
+                    .market_candles
+                    .as_ref()
+                    .map(|s| s.candles.len())
+                    .unwrap_or(0);
+                let visible = total.min(this.effective_chart_limit() as usize);
+                let max_offset = total.saturating_sub(visible);
+                let next = if delta_bars >= 0 {
+                    start_offset.saturating_add(delta_bars as usize)
+                } else {
+                    start_offset.saturating_sub(delta_bars.unsigned_abs())
+                }
+                .min(max_offset);
+                if next != this.chart_offset {
+                    this.chart_offset = next;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _w, _cx| {
+                    this.chart_drag_start = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _w, _cx| {
+                    this.chart_drag_start = None;
+                }),
+            )
             .child(toolbar)
             .child(ohlcv_strip)
             .child(
