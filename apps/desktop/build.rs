@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/app-icon.ico");
 
+    #[cfg(target_os = "windows")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         // The icon and version block are cosmetic, so a missing manifest tool must not
         // fail the build.
