@@ -52,48 +52,20 @@ impl AppView {
         if next == current {
             return;
         }
-        // Update in memory for instant slicing without blocking the UI thread on disk fsync.
+        // Pure in-memory slicing: `worker.rs` always caches up to 500 bars per symbol/timeframe,
+        // so Ctrl+Scroll zooming never fires HTTP requests or blocks the UI thread on disk fsync.
         self.settings.chart_limit = next;
-        let cached_len = self
-            .market_candles
-            .as_ref()
-            .map(|s| s.candles.len())
-            .unwrap_or(0);
-        // Only hit the API when zooming out beyond the bars already loaded in memory.
-        if !zoom_in && (next as usize) > cached_len {
-            let symbol = self
-                .chart_symbol
-                .clone()
-                .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
-                .or_else(|| {
-                    self.market_overview
-                        .as_ref()
-                        .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
-                });
-            if let Some(symbol) = symbol {
-                let timeframe = self.effective_chart_timeframe();
-                self.chart_symbol = Some(symbol.clone());
-                let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
-                    symbol,
-                    timeframe,
-                    limit: next,
-                });
-            }
-        }
         cx.notify();
     }
 
     pub(in crate::app) fn select_chart_symbol(&mut self, symbol: String, cx: &mut Context<Self>) {
         let timeframe = self.effective_chart_timeframe();
-        let limit = self.effective_chart_limit();
         self.chart_symbol = Some(symbol.clone());
         self.settings.chart_symbol = symbol.clone();
         self.persist_settings();
-        let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
-            symbol,
-            timeframe,
-            limit,
-        });
+        let _ = self
+            .cmd_tx
+            .send(WorkerCommand::SelectChart { symbol, timeframe });
         cx.notify();
     }
 
@@ -110,38 +82,17 @@ impl AppView {
         self.settings.chart_timeframe = timeframe.clone();
         self.persist_settings();
         if let Some(symbol) = symbol {
-            let limit = self.effective_chart_limit();
             self.chart_symbol = Some(symbol.clone());
-            let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
-                symbol,
-                timeframe,
-                limit,
-            });
+            let _ = self
+                .cmd_tx
+                .send(WorkerCommand::SelectChart { symbol, timeframe });
         }
         cx.notify();
     }
 
     fn select_chart_limit(&mut self, limit: u32, cx: &mut Context<Self>) {
-        let symbol = self
-            .chart_symbol
-            .clone()
-            .or_else(|| self.market_candles.as_ref().map(|s| s.symbol.clone()))
-            .or_else(|| {
-                self.market_overview
-                    .as_ref()
-                    .and_then(|o| o.symbols.first().map(|s| s.symbol.clone()))
-            });
-        self.settings.chart_limit = limit.clamp(1, 500);
+        self.settings.chart_limit = limit.clamp(15, 500);
         self.persist_settings();
-        if let Some(symbol) = symbol {
-            let timeframe = self.effective_chart_timeframe();
-            self.chart_symbol = Some(symbol.clone());
-            let _ = self.cmd_tx.send(WorkerCommand::SelectChart {
-                symbol,
-                timeframe,
-                limit: self.settings.chart_limit,
-            });
-        }
         cx.notify();
     }
 
@@ -593,89 +544,100 @@ impl AppView {
             if is_line_mode { "line" } else { "candle" }
         );
         let mid_price = (series_high + series_low) / 2.0;
+        let chart_bars = build_chart_bars(&visible_candles, is_daily_or_above);
         let main_chart: AnyElement = if is_line_mode {
-            LineChart::new(visible_candles.clone())
+            LineChart::new(chart_bars.clone())
                 .id("market-line-chart")
                 .accessibility_label(SharedString::from(label.clone()))
-                .x(move |candle: &MarketCandleDto| {
-                    let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
-                    SharedString::from(candle.open_time.format(fmt).to_string())
-                })
-                .y(|candle: &MarketCandleDto| candle.close)
+                .x(|bar: &ChartBar| bar.label.clone())
+                .y(|bar: &ChartBar| bar.candle.close)
                 .stroke(price_color)
                 .linear()
                 .grid(true)
                 .x_axis(true)
                 .y_axis(false)
                 .tick_margin(tick_margin)
+                .appear(false)
                 .appear_key(appear_key.clone())
                 .into_any_element()
         } else {
-            CandlestickChart::new(visible_candles.clone())
+            CandlestickChart::new(chart_bars.clone())
                 .id("market-candles-chart")
                 .accessibility_label(SharedString::from(label.clone()))
-                .x(move |candle: &MarketCandleDto| {
-                    let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
-                    SharedString::from(candle.open_time.format(fmt).to_string())
-                })
-                .open(|candle: &MarketCandleDto| candle.open)
-                .high(|candle: &MarketCandleDto| candle.high)
-                .low(|candle: &MarketCandleDto| candle.low)
-                .close(|candle: &MarketCandleDto| candle.close)
+                .x(|bar: &ChartBar| bar.label.clone())
+                .open(|bar: &ChartBar| bar.candle.open)
+                .high(|bar: &ChartBar| bar.candle.high)
+                .low(|bar: &ChartBar| bar.candle.low)
+                .close(|bar: &ChartBar| bar.candle.close)
                 .bullish(theme.success)
                 .bearish(theme.danger)
                 .max_band_width(px(18.))
                 .tick_margin(tick_margin)
+                .appear(false)
                 .appear_key(appear_key.clone())
                 .into_any_element()
         };
 
+        let axis_height = 400.0_f32;
+        let price_range = (series_high - series_low).max(f64::EPSILON);
+        let last_ratio = ((series_high - last_close) / price_range).clamp(0.0, 1.0) as f32;
+        let last_top = (last_ratio * (axis_height - 24.0)).round();
         let price_axis = div()
-            .w(px(84.))
+            .relative()
+            .w(px(88.))
             .flex_none()
-            .h(px(400.))
-            .flex()
-            .flex_col()
-            .justify_between()
+            .h(px(axis_height))
             .pl(px(8.))
-            .py(px(6.))
             .border_l_1()
             .border_color(theme.border.opacity(0.6))
             .text_size(px(10.))
             .child(
                 div()
+                    .absolute()
+                    .top(px(4.))
+                    .left(px(8.))
                     .text_color(theme.muted)
                     .child(format_number(Some(series_high))),
             )
             .child(
                 div()
+                    .absolute()
+                    .top(px((axis_height - 16.0) / 2.0))
+                    .left(px(8.))
                     .text_color(theme.muted)
                     .child(format_number(Some(mid_price))),
             )
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(price_color)
-                    .child(format_number(Some(last_close))),
+                    .absolute()
+                    .bottom(px(20.))
+                    .left(px(8.))
+                    .text_color(theme.muted)
+                    .child(format_number(Some(series_low))),
             )
             .child(
                 div()
-                    .text_color(theme.muted)
-                    .child(format_number(Some(series_low))),
+                    .absolute()
+                    .top(px(last_top))
+                    .left(px(4.))
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(theme.r(4.))
+                    .bg(price_color)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui::white())
+                    .child(format_number(Some(last_close))),
             );
 
         let bull = theme.success.opacity(0.65);
         let bear = theme.danger.opacity(0.65);
-        let volume_chart = BarChart::new(visible_candles)
+        let volume_chart = BarChart::new(chart_bars)
             .id("market-volume-chart")
             .accessibility_label("Volume histogram")
-            .band(move |candle: &MarketCandleDto| {
-                let fmt = if is_daily_or_above { "%m/%d" } else { "%H:%M" };
-                SharedString::from(candle.open_time.format(fmt).to_string())
-            })
-            .value(|candle: &MarketCandleDto| candle.volume)
-            .fill(move |candle: &MarketCandleDto, _, _, _| {
-                if candle.close >= candle.open {
+            .band(|bar: &ChartBar| bar.label.clone())
+            .value(|bar: &ChartBar| bar.candle.volume)
+            .fill(move |bar: &ChartBar, _, _, _| {
+                if bar.candle.close >= bar.candle.open {
                     bull
                 } else {
                     bear
@@ -684,6 +646,7 @@ impl AppView {
             .label_axis(false)
             .value_axis(false)
             .tick_margin(tick_margin)
+            .appear(false)
             .appear_key(appear_key);
 
         div()
@@ -738,5 +701,91 @@ impl AppView {
                 )
             })
             .into_any_element()
+    }
+}
+
+/// Chart wrapper giving every candle a guaranteed-unique X-axis label so
+/// `gpui-kit`'s `ScaleBand` never collapses candles from different dates that
+/// share the same `%H:%M` clock time.
+#[derive(Clone)]
+struct ChartBar {
+    label: SharedString,
+    candle: MarketCandleDto,
+}
+
+fn build_chart_bars(candles: &[MarketCandleDto], is_daily_or_above: bool) -> Vec<ChartBar> {
+    let first_day = candles.first().map(|c| c.open_time.date_naive());
+    let spans_multiple_days = candles
+        .iter()
+        .any(|c| Some(c.open_time.date_naive()) != first_day);
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    candles
+        .iter()
+        .map(|candle| {
+            let base = if is_daily_or_above {
+                candle.open_time.format("%m/%d").to_string()
+            } else if spans_multiple_days {
+                candle.open_time.format("%m/%d %H:%M").to_string()
+            } else {
+                candle.open_time.format("%H:%M").to_string()
+            };
+            let mut key = base.clone();
+            let mut suffix = 2usize;
+            while !seen.insert(key.clone()) {
+                key = format!("{base} #{suffix}");
+                suffix += 1;
+            }
+            ChartBar {
+                label: SharedString::from(key),
+                candle: candle.clone(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+
+    fn sample(ts: &str, close: f64) -> MarketCandleDto {
+        MarketCandleDto {
+            open_time: DateTime::parse_from_rfc3339(ts)
+                .expect("valid ts")
+                .with_timezone(&Utc),
+            open: close,
+            high: close + 1.0,
+            low: close - 1.0,
+            close,
+            volume: 10.0,
+        }
+    }
+
+    #[test]
+    fn chart_bars_keep_multi_day_labels_unique() {
+        let bars = build_chart_bars(
+            &[
+                sample("2026-12-26T06:00:00Z", 100.0),
+                sample("2026-12-27T06:00:00Z", 102.0),
+            ],
+            false,
+        );
+        assert_eq!(bars.len(), 2);
+        assert_ne!(bars[0].label, bars[1].label);
+        assert!(bars[0].label.contains("12/26 06:00"));
+        assert!(bars[1].label.contains("12/27 06:00"));
+    }
+
+    #[test]
+    fn chart_bars_disambiguate_identical_timestamps() {
+        let bars = build_chart_bars(
+            &[
+                sample("2026-12-26T06:00:00Z", 100.0),
+                sample("2026-12-26T06:00:00Z", 101.0),
+            ],
+            false,
+        );
+        assert_eq!(bars.len(), 2);
+        assert_ne!(bars[0].label, bars[1].label);
     }
 }

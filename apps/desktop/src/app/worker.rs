@@ -71,7 +71,6 @@ pub(super) enum WorkerCommand {
     SelectChart {
         symbol: String,
         timeframe: String,
-        limit: u32,
     },
     SetSignalsFilter {
         timeframe: String,
@@ -159,10 +158,12 @@ pub(super) fn spawn_worker(
                 };
                 let mut tick: u64 = 0;
                 let mut pending_operation: Option<String> = None;
-                // Symbol, timeframe, and bar depth picked on the market screen.
+                // Symbol and timeframe picked on the chart screen. Always fetch a full
+                // 500-bar buffer so Ctrl+Scroll zooming slices purely in memory with zero
+                // network calls.
+                const CHART_CACHE_LIMIT: usize = 500;
                 let mut chart_symbol: Option<String> = None;
                 let mut chart_timeframe: String = "1m".to_owned();
-                let mut chart_limit: u32 = 60;
                 let mut market_timeframe: String = "15m".to_owned();
                 let mut signals_timeframe: String = "15m".to_owned();
                 let mut signals_limit: usize = 50;
@@ -317,20 +318,15 @@ pub(super) fn spawn_worker(
                                     }
                                 }
                             }
-                            WorkerCommand::SelectChart {
-                                symbol,
-                                timeframe,
-                                limit,
-                            } => {
+                            WorkerCommand::SelectChart { symbol, timeframe } => {
                                 chart_symbol = Some(symbol.clone());
                                 chart_timeframe = timeframe.clone();
-                                chart_limit = limit.clamp(1, 500);
                                 let _ = upd_tx.send(WorkerUpdate::MarketCandles(
                                     client
                                         .market_candles(
                                             &symbol,
                                             &chart_timeframe,
-                                            chart_limit as usize,
+                                            CHART_CACHE_LIMIT,
                                         )
                                         .await
                                         .map_err(|e| e.to_string()),
@@ -553,7 +549,7 @@ pub(super) fn spawn_worker(
                     if let Some(symbol) = chart_target {
                         let _ = upd_tx.send(WorkerUpdate::MarketCandles(
                             client
-                                .market_candles(&symbol, &chart_timeframe, chart_limit as usize)
+                                .market_candles(&symbol, &chart_timeframe, CHART_CACHE_LIMIT)
                                 .await
                                 .map_err(|e| e.to_string()),
                         ));

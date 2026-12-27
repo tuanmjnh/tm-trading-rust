@@ -445,7 +445,6 @@ impl AppView {
             let _ = cmd_tx.send(WorkerCommand::SelectChart {
                 symbol,
                 timeframe: tf,
-                limit: settings.chart_limit.clamp(15, 500),
             });
         }
         let initial_screen = Screen::from_key(&settings.last_screen);
