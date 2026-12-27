@@ -43,6 +43,9 @@ pub struct TradingChartConfig {
     pub candles: Arc<[MarketCandleDto]>,
     pub visible_start: usize,
     pub visible_end: usize,
+    /// Target visible bar slots (from the zoom level). Keeping `bar_step` locked to this
+    /// value prevents candles from stretching fat on sparse higher timeframes (`1w`/`1M`).
+    pub target_visible_bars: usize,
     pub mode: ChartMode,
     pub volume_mode: VolumeMode,
     pub timeframe: String,
@@ -51,16 +54,24 @@ pub struct TradingChartConfig {
 }
 
 /// Computes the hovered visible bar index (0..visible_len) for a local X position
-/// inside the plot area.
-pub fn bar_index_at_x(local_x: f32, plot_w: f32, visible_len: usize) -> Option<usize> {
-    if visible_len == 0 || plot_w <= 0.0 || local_x < 0.0 {
+/// inside the plot area, accounting for right-alignment when `visible_len < target_bars`.
+pub fn bar_index_at_x(
+    local_x: f32,
+    plot_w: f32,
+    visible_len: usize,
+    target_bars: usize,
+) -> Option<usize> {
+    let slots = target_bars.max(visible_len);
+    if visible_len == 0 || slots == 0 || plot_w <= 0.0 || local_x < 0.0 {
         return None;
     }
-    let step = plot_w / visible_len as f32;
+    let step = plot_w / slots as f32;
     if step <= 0.0 {
         return None;
     }
-    let idx = (local_x / step).floor() as isize;
+    let slot_offset = slots.saturating_sub(visible_len);
+    let slot = (local_x / step).floor() as isize;
+    let idx = slot - slot_offset as isize;
     if idx >= 0 && (idx as usize) < visible_len {
         Some(idx as usize)
     } else {
@@ -335,7 +346,9 @@ pub fn render(config: TradingChartConfig, height_px: f32) -> AnyElement {
             }
 
             let visible_len = slice.len();
-            let bar_step = candle_plot_w / visible_len as f32;
+            let slots = config.target_visible_bars.max(visible_len).max(1);
+            let slot_offset = slots.saturating_sub(visible_len);
+            let bar_step = candle_plot_w / slots as f32;
             let body_w = (bar_step * 0.72).clamp(1.5, 28.0);
             let vol_alpha = match config.volume_mode {
                 VolumeMode::Overlay => 0.26,
@@ -352,7 +365,7 @@ pub fn render(config: TradingChartConfig, height_px: f32) -> AnyElement {
             let label_stride = ((110.0 / bar_step).ceil() as usize).max(1);
 
             for (i, candle) in slice.iter().enumerate() {
-                let cx_pos = plot_left + (i as f32 + 0.5) * bar_step;
+                let cx_pos = plot_left + ((slot_offset + i) as f32 + 0.5) * bar_step;
                 let is_up = candle.close >= candle.open;
                 let base_color = if is_up { theme.success } else { theme.danger };
 
@@ -450,7 +463,7 @@ pub fn render(config: TradingChartConfig, height_px: f32) -> AnyElement {
                 let mut stroke = PathBuilder::stroke(px(2.0));
                 let mut area = PathBuilder::fill();
                 for (i, candle) in slice.iter().enumerate() {
-                    let x = plot_left + (i as f32 + 0.5) * bar_step;
+                    let x = plot_left + ((slot_offset + i) as f32 + 0.5) * bar_step;
                     let y = price_to_y(candle.close);
                     if i == 0 {
                         stroke.move_to(point(px(x), px(y)));
@@ -502,9 +515,11 @@ pub fn render(config: TradingChartConfig, height_px: f32) -> AnyElement {
                 let px_y = pos.y.as_f32();
                 if px_x >= plot_left && px_x <= axis_x && px_y >= origin_y && px_y <= time_axis_y {
                     let cross_color = theme.muted.opacity(0.75);
-                    if let Some(idx) = bar_index_at_x(px_x - plot_left, candle_plot_w, visible_len)
+                    if let Some(idx) =
+                        bar_index_at_x(px_x - plot_left, candle_plot_w, visible_len, slots)
                     {
-                        let snap_x = (plot_left + (idx as f32 + 0.5) * bar_step).round();
+                        let snap_x =
+                            (plot_left + ((slot_offset + idx) as f32 + 0.5) * bar_step).round();
                         paint_dashed_vline(
                             window,
                             snap_x,
@@ -652,11 +667,15 @@ mod tests {
 
     #[test]
     fn bar_index_at_x_maps_and_bounds() {
-        assert_eq!(bar_index_at_x(-1.0, 100.0, 10), None);
-        assert_eq!(bar_index_at_x(0.0, 100.0, 10), Some(0));
-        assert_eq!(bar_index_at_x(25.0, 100.0, 10), Some(2));
-        assert_eq!(bar_index_at_x(99.9, 100.0, 10), Some(9));
-        assert_eq!(bar_index_at_x(105.0, 100.0, 10), None);
+        assert_eq!(bar_index_at_x(-1.0, 100.0, 10, 10), None);
+        assert_eq!(bar_index_at_x(0.0, 100.0, 10, 10), Some(0));
+        assert_eq!(bar_index_at_x(25.0, 100.0, 10, 10), Some(2));
+        assert_eq!(bar_index_at_x(99.9, 100.0, 10, 10), Some(9));
+        assert_eq!(bar_index_at_x(105.0, 100.0, 10, 10), None);
+        // Right-aligned sparse history: 5 bars inside 10 slots occupy x >= 50.
+        assert_eq!(bar_index_at_x(20.0, 100.0, 5, 10), None);
+        assert_eq!(bar_index_at_x(55.0, 100.0, 5, 10), Some(0));
+        assert_eq!(bar_index_at_x(95.0, 100.0, 5, 10), Some(4));
     }
 
     #[test]

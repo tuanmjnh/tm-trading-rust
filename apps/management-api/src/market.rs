@@ -34,7 +34,7 @@ use crate::error::ApiError;
 use crate::state::AppState;
 
 const DEFAULT_BARS: usize = 60;
-const MAX_BARS: usize = 500;
+const MAX_BARS: usize = 1000;
 const MAX_SYMBOLS: usize = 20;
 const MAX_MOVERS: usize = 10;
 const DEFAULT_TIMEFRAME: &str = "1m";

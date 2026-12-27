@@ -159,10 +159,9 @@ pub(super) fn spawn_worker(
                 };
                 let mut tick: u64 = 0;
                 let mut pending_operation: Option<String> = None;
-                // Symbol and timeframe picked on the chart screen. Always fetch a full
-                // 500-bar buffer so Ctrl+Scroll zooming slices purely in memory with zero
-                // network calls.
-                const CHART_CACHE_LIMIT: usize = 500;
+                // Always fetch up to 1000 bars so Ctrl+Scroll zooming and history
+                // panning slice purely in memory with zero network calls.
+                const CHART_CACHE_LIMIT: usize = 1000;
                 let mut chart_symbol: Option<String> = None;
                 let mut chart_timeframe: String = "1m".to_owned();
                 let mut market_timeframe: String = "15m".to_owned();

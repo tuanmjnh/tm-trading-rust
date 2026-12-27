@@ -53,11 +53,11 @@ impl AppView {
         } else {
             (current as f32 * 1.18).ceil() as u32
         }
-        .clamp(15, 500);
+        .clamp(15, 1000);
         if next == current {
             return;
         }
-        // Pure in-memory slicing: `worker.rs` always caches up to 500 bars per symbol/timeframe,
+        // Pure in-memory slicing: `worker.rs` always caches up to 1000 bars per symbol/timeframe,
         // so Ctrl+Scroll zooming never fires HTTP requests or blocks the UI thread on disk fsync.
         self.settings.chart_limit = next;
         cx.notify();
@@ -118,7 +118,7 @@ impl AppView {
     }
 
     fn select_chart_range(&mut self, timeframe: &'static str, limit: u32, cx: &mut Context<Self>) {
-        self.settings.chart_limit = limit.clamp(15, 500);
+        self.settings.chart_limit = limit.clamp(15, 1000);
         self.select_chart_timeframe(timeframe.to_owned(), cx);
     }
 
@@ -135,7 +135,7 @@ impl AppView {
         if self.settings.chart_limit == 0 {
             60
         } else {
-            self.settings.chart_limit.clamp(1, 500)
+            self.settings.chart_limit.clamp(1, 1000)
         }
     }
 
@@ -248,10 +248,7 @@ impl AppView {
                     if let Some((tf, limit)) = timeframe_bar::range_preset(&target) {
                         this.select_chart_range(tf, limit, cx);
                     } else {
-                        // Reset bar count out of range preset bounds when switching back to a candle timeframe.
-                        if this.settings.chart_limit == 180 || this.settings.chart_limit == 365 {
-                            this.settings.chart_limit = 90;
-                        }
+                        // Preserve the user's current candle zoom level across timeframe switches.
                         this.select_chart_timeframe(target.clone(), cx);
                     }
                 }),
@@ -625,6 +622,7 @@ impl AppView {
                 candles: candles_arc,
                 visible_start,
                 visible_end,
+                target_visible_bars: active_limit as usize,
                 mode: chart_mode,
                 volume_mode: chart_vol_mode,
                 timeframe: series.timeframe,
