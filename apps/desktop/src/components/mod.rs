@@ -36,6 +36,7 @@ pub mod theme;
 pub mod timeframe_bar;
 pub mod titlebar;
 pub mod tooltip;
+pub mod trading_chart;
 pub mod tree_menu;
 pub mod typography;
 pub mod view_mode_toggle;

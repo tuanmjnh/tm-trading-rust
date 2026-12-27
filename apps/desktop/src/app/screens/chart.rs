@@ -1,8 +1,9 @@
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Role, ScrollDelta, ScrollEvent, SharedString, div, prelude::*, px,
+    MouseUpEvent, Role, ScrollDelta, ScrollEvent, div, prelude::*, px,
 };
-use gpui_kit::component::chart::{BarChart, CandlestickChart, LineChart};
 
 use super::super::AppView;
 use super::super::helpers::*;
@@ -12,6 +13,7 @@ use crate::components::empty_state;
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
 use crate::components::timeframe_bar::{self, ALL_TIMEFRAMES};
+use crate::components::trading_chart::{self, ChartMode, TradingChartConfig, VolumeMode};
 use crate::i18n::t;
 use crate::services::settings::Language;
 use tm_trading_contracts::MarketCandleDto;
@@ -508,8 +510,7 @@ impl AppView {
         self.chart_offset = effective_offset;
         let visible_end = total_bars.saturating_sub(effective_offset);
         let visible_start = visible_end.saturating_sub(visible_len);
-        let visible_candles: Vec<MarketCandleDto> =
-            series.candles[visible_start..visible_end].to_vec();
+        let visible_candles: &[MarketCandleDto] = &series.candles[visible_start..visible_end];
         let first_open = visible_candles
             .first()
             .map(|candle| candle.open)
@@ -590,155 +591,35 @@ impl AppView {
                     .child(format!("{} bars", visible_candles.len())),
             );
 
-        let is_monthly = series.timeframe == "1M";
-        let is_daily_or_above =
-            matches!(series.timeframe.as_str(), "1d" | "1D" | "1w" | "1W" | "1M");
-        let label = format!(
-            "{} {} — {}",
-            series.symbol,
-            series.timeframe,
-            t(lang, "market.chart_title")
-        );
-        // One label per six candles keeps the axis readable at any length.
-        let tick_margin = (visible_candles.len() / 6).max(1);
-        // Exclude bar count from `appear_key` so zooming does not replay the entrance animation.
-        let appear_key = format!(
-            "{}:{}:{}",
-            series.symbol,
-            series.timeframe,
-            if is_line_mode { "line" } else { "candle" }
-        );
-        let mid_price = (series_high + series_low) / 2.0;
-        let chart_bars = build_chart_bars(&visible_candles, is_daily_or_above, is_monthly);
-        // Scale candle band width purely from the zoom level (`active_limit`) so switching
-        // between large and small timeframes keeps candle thickness consistent.
-        let target_band = (1100.0 / active_limit.max(15) as f32).clamp(3.0, 22.0);
-        let main_chart: AnyElement = if is_line_mode {
-            LineChart::new(chart_bars.clone())
-                .id("market-line-chart")
-                .accessibility_label(SharedString::from(label.clone()))
-                .x(|bar: &ChartBar| bar.label.clone())
-                .y(|bar: &ChartBar| bar.candle.close)
-                .stroke(price_color)
-                .linear()
-                .grid(true)
-                .x_axis(true)
-                .y_axis(false)
-                .tick_margin(tick_margin)
-                .appear(false)
-                .appear_key(appear_key.clone())
-                .into_any_element()
+        let chart_mode = if is_line_mode {
+            ChartMode::Line
         } else {
-            CandlestickChart::new(chart_bars.clone())
-                .id("market-candles-chart")
-                .accessibility_label(SharedString::from(label.clone()))
-                .x(|bar: &ChartBar| bar.label.clone())
-                .open(|bar: &ChartBar| bar.candle.open)
-                .high(|bar: &ChartBar| bar.candle.high)
-                .low(|bar: &ChartBar| bar.candle.low)
-                .close(|bar: &ChartBar| bar.candle.close)
-                .bullish(theme.success)
-                .bearish(theme.danger)
-                .max_band_width(px(target_band))
-                .tick_margin(tick_margin)
-                .appear(false)
-                .appear_key(appear_key.clone())
-                .into_any_element()
+            ChartMode::Candlestick
         };
-
-        let axis_height = 400.0_f32;
-        let price_range = (series_high - series_low).max(f64::EPSILON);
-        let last_ratio = ((series_high - last_close) / price_range).clamp(0.0, 1.0) as f32;
-        let last_top = (last_ratio * (axis_height - 24.0)).round();
-        let price_axis = div()
-            .relative()
-            .w(px(88.))
-            .flex_none()
-            .h(px(axis_height))
-            .pl(px(8.))
-            .border_l_1()
-            .border_color(theme.border.opacity(0.6))
-            .text_size(px(10.))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .left(px(8.))
-                    .text_color(theme.muted)
-                    .child(format_number(Some(series_high))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px((axis_height - 16.0) / 2.0))
-                    .left(px(8.))
-                    .text_color(theme.muted)
-                    .child(format_number(Some(mid_price))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(20.))
-                    .left(px(8.))
-                    .text_color(theme.muted)
-                    .child(format_number(Some(series_low))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(last_top))
-                    .left(px(4.))
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(theme.r(4.))
-                    .bg(price_color)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(gpui::white())
-                    .child(format_number(Some(last_close))),
-            );
-
-        let vol_alpha = if vol_mode == "overlay" { 0.28 } else { 0.65 };
-        let bull = theme.success.opacity(vol_alpha);
-        let bear = theme.danger.opacity(vol_alpha);
-        let mut volume_chart = Some(
-            BarChart::new(chart_bars)
-                .id("market-volume-chart")
-                .accessibility_label("Volume histogram")
-                .band(|bar: &ChartBar| bar.label.clone())
-                .value(|bar: &ChartBar| bar.candle.volume)
-                .fill(move |bar: &ChartBar, _, _, _| {
-                    if bar.candle.close >= bar.candle.open {
-                        bull
-                    } else {
-                        bear
-                    }
-                })
-                .label_axis(false)
-                .value_axis(false)
-                .interactive(vol_mode == "below")
-                .tick_margin(tick_margin)
-                .appear(false)
-                .appear_key(appear_key),
+        let chart_vol_mode = match vol_mode {
+            "overlay" => VolumeMode::Overlay,
+            "below" => VolumeMode::Below,
+            _ => VolumeMode::Off,
+        };
+        let canvas_height = if chart_vol_mode == VolumeMode::Below {
+            500.0
+        } else {
+            440.0
+        };
+        let candles_arc: Arc<[MarketCandleDto]> = Arc::from(series.candles.into_boxed_slice());
+        let chart_view = trading_chart::render(
+            TradingChartConfig {
+                candles: candles_arc,
+                visible_start,
+                visible_end,
+                mode: chart_mode,
+                volume_mode: chart_vol_mode,
+                timeframe: series.timeframe,
+                hover_pos: self.chart_hover_pos,
+                theme,
+            },
+            canvas_height,
         );
-
-        let plot_pane = div()
-            .relative()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .pr(px(36.))
-            .when(vol_mode == "overlay", |pane| {
-                pane.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right(px(36.))
-                        .bottom(px(22.))
-                        .h(px(90.))
-                        .children(volume_chart.take()),
-                )
-            })
-            .child(main_chart);
 
         div()
             .id("chart-interactive-area")
@@ -771,27 +652,31 @@ impl AppView {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _w, cx| {
-                let Some((start_x, start_offset)) = this.chart_drag_start else {
-                    return;
-                };
-                let dx = event.position.x.as_f32() - start_x;
-                let px_per_bar = (900.0 / this.effective_chart_limit().max(15) as f32).max(4.0);
-                let delta_bars = (dx / px_per_bar).round() as isize;
-                let total = this
-                    .market_candles
-                    .as_ref()
-                    .map(|s| s.candles.len())
-                    .unwrap_or(0);
-                let visible = total.min(this.effective_chart_limit() as usize);
-                let max_offset = total.saturating_sub(visible);
-                let next = if delta_bars >= 0 {
-                    start_offset.saturating_add(delta_bars as usize)
+                if let Some((start_x, start_offset)) = this.chart_drag_start {
+                    let dx = event.position.x.as_f32() - start_x;
+                    let px_per_bar =
+                        (1100.0 / this.effective_chart_limit().max(15) as f32).max(3.0);
+                    let delta_bars = (dx / px_per_bar).round() as isize;
+                    let total = this
+                        .market_candles
+                        .as_ref()
+                        .map(|s| s.candles.len())
+                        .unwrap_or(0);
+                    let visible = total.min(this.effective_chart_limit() as usize);
+                    let max_offset = total.saturating_sub(visible);
+                    let next = if delta_bars >= 0 {
+                        start_offset.saturating_add(delta_bars as usize)
+                    } else {
+                        start_offset.saturating_sub(delta_bars.unsigned_abs())
+                    }
+                    .min(max_offset);
+                    if next != this.chart_offset {
+                        this.chart_offset = next;
+                        this.chart_hover_pos = Some(event.position);
+                        cx.notify();
+                    }
                 } else {
-                    start_offset.saturating_sub(delta_bars.unsigned_abs())
-                }
-                .min(max_offset);
-                if next != this.chart_offset {
-                    this.chart_offset = next;
+                    this.chart_hover_pos = Some(event.position);
                     cx.notify();
                 }
             }))
@@ -803,178 +688,27 @@ impl AppView {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _w, _cx| {
+                cx.listener(|this, _: &MouseUpEvent, _w, cx| {
                     this.chart_drag_start = None;
+                    if this.chart_hover_pos.take().is_some() {
+                        cx.notify();
+                    }
                 }),
             )
             .child(toolbar)
             .child(ohlcv_strip)
+            .child(chart_view)
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .w_full()
-                    .h(px(400.))
-                    .child(plot_pane)
-                    .child(price_axis),
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(10.))
+                    .text_color(theme.muted)
+                    .child(format!("Volume · {:.2}", total_volume))
+                    .child(t(lang, "chart.zoom_hint")),
             )
-            .when(vol_mode == "below", |container| {
-                container.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .w_full()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .text_size(px(10.))
-                                .text_color(theme.muted)
-                                .child(format!("Volume · {:.2}", total_volume))
-                                .child(t(lang, "chart.zoom_hint")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .w_full()
-                                .h(px(92.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .h_full()
-                                        .pr(px(36.))
-                                        .children(volume_chart.take()),
-                                )
-                                .child(div().w(px(88.)).flex_none()),
-                        ),
-                )
-            })
-            .when(vol_mode != "below", |container| {
-                container.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(10.))
-                        .text_color(theme.muted)
-                        .child(format!("Volume · {:.2}", total_volume))
-                        .child(t(lang, "chart.zoom_hint")),
-                )
-            })
             .into_any_element()
-    }
-}
-
-/// Chart wrapper giving every candle a guaranteed-unique X-axis label so
-/// `gpui-kit`'s `ScaleBand` never collapses candles from different dates that
-/// share the same `%H:%M` clock time.
-#[derive(Clone)]
-struct ChartBar {
-    label: SharedString,
-    candle: MarketCandleDto,
-}
-
-fn build_chart_bars(
-    candles: &[MarketCandleDto],
-    is_daily_or_above: bool,
-    is_monthly: bool,
-) -> Vec<ChartBar> {
-    let first_day = candles.first().map(|c| c.open_time.date_naive());
-    let spans_multiple_days = candles
-        .iter()
-        .any(|c| Some(c.open_time.date_naive()) != first_day);
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    candles
-        .iter()
-        .map(|candle| {
-            let base = if is_monthly {
-                candle.open_time.format("%Y-%m").to_string()
-            } else if is_daily_or_above {
-                candle.open_time.format("%m/%d").to_string()
-            } else if spans_multiple_days {
-                candle.open_time.format("%m/%d %H:%M").to_string()
-            } else {
-                candle.open_time.format("%H:%M").to_string()
-            };
-            let mut key = base.clone();
-            let mut suffix = 2usize;
-            while !seen.insert(key.clone()) {
-                key = format!("{base} #{suffix}");
-                suffix += 1;
-            }
-            ChartBar {
-                label: SharedString::from(key),
-                candle: candle.clone(),
-            }
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::{DateTime, Utc};
-
-    fn sample(ts: &str, close: f64) -> MarketCandleDto {
-        MarketCandleDto {
-            open_time: DateTime::parse_from_rfc3339(ts)
-                .expect("valid ts")
-                .with_timezone(&Utc),
-            open: close,
-            high: close + 1.0,
-            low: close - 1.0,
-            close,
-            volume: 10.0,
-        }
-    }
-
-    #[test]
-    fn chart_bars_keep_multi_day_labels_unique() {
-        let bars = build_chart_bars(
-            &[
-                sample("2026-12-26T06:00:00Z", 100.0),
-                sample("2026-12-27T06:00:00Z", 102.0),
-            ],
-            false,
-            false,
-        );
-        assert_eq!(bars.len(), 2);
-        assert_ne!(bars[0].label, bars[1].label);
-        assert!(bars[0].label.contains("12/26 06:00"));
-        assert!(bars[1].label.contains("12/27 06:00"));
-    }
-
-    #[test]
-    fn chart_bars_disambiguate_identical_timestamps() {
-        let bars = build_chart_bars(
-            &[
-                sample("2026-12-26T06:00:00Z", 100.0),
-                sample("2026-12-26T06:00:00Z", 101.0),
-            ],
-            false,
-            false,
-        );
-        assert_eq!(bars.len(), 2);
-        assert_ne!(bars[0].label, bars[1].label);
-    }
-
-    #[test]
-    fn chart_bars_format_monthly_labels_as_year_month() {
-        let bars = build_chart_bars(
-            &[
-                sample("2026-11-01T00:00:00Z", 100.0),
-                sample("2026-12-01T00:00:00Z", 110.0),
-            ],
-            true,
-            true,
-        );
-        assert_eq!(bars[0].label.as_ref(), "2026-11");
-        assert_eq!(bars[1].label.as_ref(), "2026-12");
     }
 }
