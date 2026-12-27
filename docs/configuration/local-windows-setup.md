@@ -73,7 +73,23 @@ The Host Agent checkpoint directory (`target\debug\data\agent`) is kept between 
 
 ---
 
-## 4. Production / Binary Distribution Launch
+## 4. Production / Release Rebuild & Launch
+
+Running `target\release\tm-trading-*.exe` processes lock their binaries on Windows. After pulling updates or changing API/Desktop code (for example, `1M` monthly candles or the `1000`-bar chart cap), always stop the stack before rebuilding:
+
+```powershell
+.\scripts\stop-all-services.ps1
+cargo build --release -p tm-trading-management-api -p tm-trading-desktop
+.\scripts\start-all-services.ps1
+```
+
+If rebuilding all services including Agent and workers:
+
+```powershell
+.\scripts\stop-all-services.ps1
+cargo build --release --workspace
+.\scripts\start-all-services.ps1
+```
 
 If running from the packaged distribution (`dist/tm-trading-windows-x64/`):
 1. Double-click `start-all-services.cmd`.
@@ -82,6 +98,11 @@ If running from the packaged distribution (`dist/tm-trading-windows-x64/`):
    - Starts Management API minimized in background.
    - Starts Host Agent with `--start all` in background.
    - Launches Desktop Control Center.
+
+For day-to-day development with Cargo aliases:
+- `cargo api` — runs `tm-trading-management-api`
+- `cargo agent` — runs `tm-trading-agent`
+- `cargo desktop` — runs `tm-trading-desktop`
 
 ---
 
