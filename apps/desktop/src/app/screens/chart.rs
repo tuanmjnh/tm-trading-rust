@@ -7,9 +7,11 @@ use gpui_kit::component::chart::{BarChart, CandlestickChart, LineChart};
 use super::super::AppView;
 use super::super::helpers::*;
 use super::super::worker::WorkerCommand;
+use crate::components::dropdown_menu;
 use crate::components::empty_state;
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
+use crate::components::timeframe_bar::{self, ALL_TIMEFRAMES};
 use crate::i18n::t;
 use crate::services::settings::Language;
 use tm_trading_contracts::MarketCandleDto;
@@ -143,12 +145,16 @@ impl AppView {
         lang: Language,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const TIMEFRAMES: [&str; 8] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
         const LIMITS: [u32; 4] = [30, 60, 120, 240];
 
         let theme = *theme;
         let active_tf = self.effective_chart_timeframe();
         let active_limit = self.effective_chart_limit();
+        let favorites: Vec<String> = if self.settings.favorite_timeframes.is_empty() {
+            timeframe_bar::default_favorites()
+        } else {
+            self.settings.favorite_timeframes.clone()
+        };
         let active_symbol = self
             .chart_symbol
             .clone()
@@ -206,91 +212,116 @@ impl AppView {
             );
         }
 
-        let mut tf_picker = div().flex().flex_row().flex_wrap().gap(px(4.));
-        for (index, tf) in TIMEFRAMES.into_iter().enumerate() {
-            let is_active = active_tf == tf;
-            let target = tf.to_owned();
-            tf_picker = tf_picker.child(
-                div()
-                    .id(("chart-tf", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.accent
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(11.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active {
-                        gpui::white()
-                    } else {
-                        theme.muted
-                    })
-                    .cursor_pointer()
-                    .hover(move |style| {
-                        if is_active {
-                            style
-                        } else {
-                            style.bg(theme.surface_hover)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.select_chart_timeframe(target.clone(), cx);
-                    }))
-                    .child(tf),
-            );
+        let mut tf_picker = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.));
+        for (index, tf) in favorites.iter().enumerate() {
+            let is_active = active_tf == *tf || (tf != "1M" && active_tf.eq_ignore_ascii_case(tf));
+            let target = tf.clone();
+            tf_picker = tf_picker.child(timeframe_bar::pill(
+                ("chart-tf", index),
+                tf.clone(),
+                is_active,
+                true,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.select_chart_timeframe(target.clone(), cx);
+                }),
+            ));
         }
+
+        let tf_menu_open = self.tf_menu_open;
+        let tf_customize = div()
+            .relative()
+            .flex_none()
+            .child(timeframe_bar::pill(
+                "chart-tf-customize",
+                "+",
+                tf_menu_open,
+                false,
+                &theme,
+                cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.tf_menu_open = !this.tf_menu_open;
+                    cx.notify();
+                }),
+            ))
+            .when(tf_menu_open, |container| {
+                let mut panel = div()
+                    .w(px(140.))
+                    .p(px(6.))
+                    .bg(theme.surface.opacity(1.0))
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .rounded(theme.r(8.))
+                    .when(theme.shadows_enabled, |s| s.shadow_lg())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.));
+                for (index, tf) in ALL_TIMEFRAMES.into_iter().enumerate() {
+                    let is_pinned = favorites.iter().any(|f| f == tf);
+                    let target = tf.to_owned();
+                    let label = if is_pinned {
+                        format!("✓  {tf}")
+                    } else {
+                        format!("    {tf}")
+                    };
+                    panel = panel.child(dropdown_menu::menu_item(
+                        ("chart-tf-fav", index),
+                        label,
+                        if is_pinned { theme.accent } else { theme.text },
+                        &theme,
+                        cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            let mut next = if this.settings.favorite_timeframes.is_empty() {
+                                timeframe_bar::default_favorites()
+                            } else {
+                                this.settings.favorite_timeframes.clone()
+                            };
+                            if let Some(pos) = next.iter().position(|f| f == &target) {
+                                // Always keep at least one timeframe visible in the quick bar.
+                                if next.len() > 1 {
+                                    next.remove(pos);
+                                }
+                            } else {
+                                next.push(target.clone());
+                                next.sort_by_key(|f| {
+                                    ALL_TIMEFRAMES
+                                        .iter()
+                                        .position(|all| *all == f.as_str())
+                                        .unwrap_or(usize::MAX)
+                                });
+                            }
+                            this.settings.favorite_timeframes = next;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ));
+                }
+                container.child(
+                    gpui::deferred(dropdown_menu::anchored_at(None).child(panel))
+                        .with_priority(800),
+                )
+            });
+        tf_picker = tf_picker.child(tf_customize);
 
         let mut limit_picker = div().flex().flex_row().gap(px(4.));
         for (index, limit) in LIMITS.into_iter().enumerate() {
             let is_active = active_limit == limit;
-            limit_picker = limit_picker.child(
-                div()
-                    .id(("chart-limit", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.surface_hover
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(10.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active { theme.text } else { theme.muted })
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.select_chart_limit(limit, cx);
-                    }))
-                    .child(format!("{limit}")),
-            );
+            limit_picker = limit_picker.child(timeframe_bar::pill(
+                ("chart-limit", index),
+                format!("{limit}"),
+                is_active,
+                false,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.select_chart_limit(limit, cx);
+                }),
+            ));
         }
 
         let is_line_mode = self.settings.chart_mode == "line";
@@ -301,43 +332,20 @@ impl AppView {
         {
             let is_active = (mode == "line") == is_line_mode;
             let target_mode = mode.to_owned();
-            mode_picker = mode_picker.child(
-                div()
-                    .id(("chart-mode", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.surface_hover
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(10.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active { theme.text } else { theme.muted })
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        if this.settings.chart_mode != target_mode {
-                            this.settings.chart_mode = target_mode.clone();
-                            this.persist_settings();
-                            cx.notify();
-                        }
-                    }))
-                    .child(label),
-            );
+            mode_picker = mode_picker.child(timeframe_bar::pill(
+                ("chart-mode", index),
+                label,
+                is_active,
+                false,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    if this.settings.chart_mode != target_mode {
+                        this.settings.chart_mode = target_mode.clone();
+                        this.persist_settings();
+                        cx.notify();
+                    }
+                }),
+            ));
         }
 
         let zoom_controls = div()
@@ -657,7 +665,9 @@ impl AppView {
                     .child(format!("{} bars", visible_candles.len())),
             );
 
-        let is_daily_or_above = matches!(series.timeframe.as_str(), "1d" | "1D" | "1w" | "1W");
+        let is_monthly = series.timeframe == "1M";
+        let is_daily_or_above =
+            matches!(series.timeframe.as_str(), "1d" | "1D" | "1w" | "1W" | "1M");
         let label = format!(
             "{} {} — {}",
             series.symbol,
@@ -674,7 +684,7 @@ impl AppView {
             if is_line_mode { "line" } else { "candle" }
         );
         let mid_price = (series_high + series_low) / 2.0;
-        let chart_bars = build_chart_bars(&visible_candles, is_daily_or_above);
+        let chart_bars = build_chart_bars(&visible_candles, is_daily_or_above, is_monthly);
         // Scale candle band width purely from the zoom level (`active_limit`) so switching
         // between large and small timeframes keeps candle thickness consistent.
         let target_band = (1100.0 / active_limit.max(15) as f32).clamp(3.0, 22.0);
@@ -945,7 +955,11 @@ struct ChartBar {
     candle: MarketCandleDto,
 }
 
-fn build_chart_bars(candles: &[MarketCandleDto], is_daily_or_above: bool) -> Vec<ChartBar> {
+fn build_chart_bars(
+    candles: &[MarketCandleDto],
+    is_daily_or_above: bool,
+    is_monthly: bool,
+) -> Vec<ChartBar> {
     let first_day = candles.first().map(|c| c.open_time.date_naive());
     let spans_multiple_days = candles
         .iter()
@@ -954,7 +968,9 @@ fn build_chart_bars(candles: &[MarketCandleDto], is_daily_or_above: bool) -> Vec
     candles
         .iter()
         .map(|candle| {
-            let base = if is_daily_or_above {
+            let base = if is_monthly {
+                candle.open_time.format("%Y-%m").to_string()
+            } else if is_daily_or_above {
                 candle.open_time.format("%m/%d").to_string()
             } else if spans_multiple_days {
                 candle.open_time.format("%m/%d %H:%M").to_string()
@@ -1001,6 +1017,7 @@ mod tests {
                 sample("2026-12-27T06:00:00Z", 102.0),
             ],
             false,
+            false,
         );
         assert_eq!(bars.len(), 2);
         assert_ne!(bars[0].label, bars[1].label);
@@ -1016,8 +1033,23 @@ mod tests {
                 sample("2026-12-26T06:00:00Z", 101.0),
             ],
             false,
+            false,
         );
         assert_eq!(bars.len(), 2);
         assert_ne!(bars[0].label, bars[1].label);
+    }
+
+    #[test]
+    fn chart_bars_format_monthly_labels_as_year_month() {
+        let bars = build_chart_bars(
+            &[
+                sample("2026-11-01T00:00:00Z", 100.0),
+                sample("2026-12-01T00:00:00Z", 110.0),
+            ],
+            true,
+            true,
+        );
+        assert_eq!(bars[0].label.as_ref(), "2026-11");
+        assert_eq!(bars[1].label.as_ref(), "2026-12");
     }
 }

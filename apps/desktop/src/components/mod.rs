@@ -33,6 +33,7 @@ pub mod slideover;
 pub mod spinner;
 pub mod textarea;
 pub mod theme;
+pub mod timeframe_bar;
 pub mod titlebar;
 pub mod tooltip;
 pub mod tree_menu;

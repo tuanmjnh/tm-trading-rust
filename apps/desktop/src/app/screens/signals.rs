@@ -1,11 +1,11 @@
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Role, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Role, div, prelude::*, px};
 
 use super::super::AppView;
 use super::super::helpers::*;
 use super::super::worker::WorkerCommand;
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
-use crate::components::{alert, empty_state, widgets};
+use crate::components::{alert, empty_state, timeframe_bar, widgets};
 use crate::i18n::t;
 use tm_trading_contracts::ResearchFreshnessDto;
 
@@ -26,7 +26,9 @@ impl AppView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const TIMEFRAMES: [&str; 9] = ["all", "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
+        const TIMEFRAMES: [&str; 10] = [
+            "all", "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1M",
+        ];
         const LIMITS: [u32; 4] = [25, 50, 100, 200];
 
         let theme = *theme;
@@ -34,7 +36,7 @@ impl AppView {
         let active_tf = if self.settings.signals_timeframe.trim().is_empty() {
             "15m".to_owned()
         } else {
-            self.settings.signals_timeframe.trim().to_ascii_lowercase()
+            self.settings.signals_timeframe.trim().to_owned()
         };
         let active_limit = if self.settings.signals_limit == 0 {
             50
@@ -44,91 +46,35 @@ impl AppView {
 
         let mut tf_picker = div().flex().flex_row().flex_wrap().gap(px(4.));
         for (index, tf) in TIMEFRAMES.into_iter().enumerate() {
-            let is_active = active_tf == tf;
+            let is_active = active_tf == tf || (tf != "1M" && active_tf.eq_ignore_ascii_case(tf));
             let target = tf.to_owned();
             let label = if tf == "all" { "All" } else { tf };
-            tf_picker = tf_picker.child(
-                div()
-                    .id(("signals-tf", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.accent
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(11.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active {
-                        gpui::white()
-                    } else {
-                        theme.muted
-                    })
-                    .cursor_pointer()
-                    .hover(move |style| {
-                        if is_active {
-                            style
-                        } else {
-                            style.bg(theme.surface_hover)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.set_signals_filter(target.clone(), active_limit, cx);
-                    }))
-                    .child(label),
-            );
+            tf_picker = tf_picker.child(timeframe_bar::pill(
+                ("signals-tf", index),
+                label,
+                is_active,
+                true,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.set_signals_filter(target.clone(), active_limit, cx);
+                }),
+            ));
         }
 
         let mut limit_picker = div().flex().flex_row().gap(px(4.));
         for (index, limit) in LIMITS.into_iter().enumerate() {
             let is_active = active_limit == limit;
             let tf_keep = active_tf.clone();
-            limit_picker = limit_picker.child(
-                div()
-                    .id(("signals-limit", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.surface_hover
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(10.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active { theme.text } else { theme.muted })
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.set_signals_filter(tf_keep.clone(), limit, cx);
-                    }))
-                    .child(format!("{limit}")),
-            );
+            limit_picker = limit_picker.child(timeframe_bar::pill(
+                ("signals-limit", index),
+                format!("{limit}"),
+                is_active,
+                false,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.set_signals_filter(tf_keep.clone(), limit, cx);
+                }),
+            ));
         }
 
         let only_fresh = self.settings.signals_freshness == "fresh";
@@ -136,41 +82,18 @@ impl AppView {
         for (index, (val, label)) in [("all", "All"), ("fresh", "Fresh")].into_iter().enumerate() {
             let is_active = (val == "fresh") == only_fresh;
             let target = val.to_owned();
-            freshness_picker = freshness_picker.child(
-                div()
-                    .id(("signals-fresh", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.surface_hover
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(10.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active { theme.text } else { theme.muted })
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.settings.signals_freshness = target.clone();
-                        this.persist_settings();
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
+            freshness_picker = freshness_picker.child(timeframe_bar::pill(
+                ("signals-fresh", index),
+                label,
+                is_active,
+                false,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.settings.signals_freshness = target.clone();
+                    this.persist_settings();
+                    cx.notify();
+                }),
+            ));
         }
 
         let filter_bar = div()

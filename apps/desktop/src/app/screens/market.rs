@@ -5,7 +5,7 @@ use super::super::worker::WorkerCommand;
 use super::super::{AppView, Screen};
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
-use crate::components::{alert, empty_state, widgets};
+use crate::components::{alert, empty_state, timeframe_bar, widgets};
 use crate::i18n::t;
 
 impl AppView {
@@ -19,64 +19,32 @@ impl AppView {
         let mut body = div().flex().flex_col().gap(px(16.)).w_full();
         body = body.child(self.page_title(&theme));
 
-        const MARKET_TIMEFRAMES: [&str; 7] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+        const MARKET_TIMEFRAMES: [&str; 8] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1M"];
         let active_market_tf = if self.settings.market_timeframe.trim().is_empty() {
             "15m".to_owned()
         } else {
-            self.settings.market_timeframe.trim().to_ascii_lowercase()
+            self.settings.market_timeframe.trim().to_owned()
         };
         let mut tf_bar = div().flex().flex_row().flex_wrap().gap(px(4.));
         for (index, tf) in MARKET_TIMEFRAMES.into_iter().enumerate() {
-            let is_active = active_market_tf == tf;
+            let is_active =
+                active_market_tf == tf || (tf != "1M" && active_market_tf.eq_ignore_ascii_case(tf));
             let target = tf.to_owned();
-            tf_bar = tf_bar.child(
-                div()
-                    .id(("market-tf", index))
-                    .role(Role::Button)
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme.accent
-                    } else {
-                        theme.border
-                    })
-                    .bg(if is_active {
-                        theme.accent
-                    } else {
-                        theme.surface
-                    })
-                    .text_size(px(11.))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_active {
-                        gpui::white()
-                    } else {
-                        theme.muted
-                    })
-                    .cursor_pointer()
-                    .hover(move |style| {
-                        if is_active {
-                            style
-                        } else {
-                            style.bg(theme.surface_hover)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                        this.settings.market_timeframe = target.clone();
-                        this.persist_settings();
-                        let _ = this
-                            .cmd_tx
-                            .send(WorkerCommand::SetMarketTimeframe(target.clone()));
-                        cx.notify();
-                    }))
-                    .child(tf),
-            );
+            tf_bar = tf_bar.child(timeframe_bar::pill(
+                ("market-tf", index),
+                tf,
+                is_active,
+                true,
+                &theme,
+                cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.settings.market_timeframe = target.clone();
+                    this.persist_settings();
+                    let _ = this
+                        .cmd_tx
+                        .send(WorkerCommand::SetMarketTimeframe(target.clone()));
+                    cx.notify();
+                }),
+            ));
         }
         body = body.child(tf_bar);
         if let Some(error) = &self.market_error {

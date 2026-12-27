@@ -143,12 +143,17 @@ pub async fn market_candles(
     Query(query): Query<CandlesQuery>,
 ) -> Result<Json<MarketCandlesDto>, ApiError> {
     auth.require_capability(CAPABILITY_MARKET_READ)?;
-    let timeframe = query
+    let raw_tf = query
         .timeframe
         .as_deref()
         .unwrap_or(DEFAULT_TIMEFRAME)
-        .trim()
-        .to_ascii_lowercase();
+        .trim();
+    // Preserve uppercase `M` (month) to distinguish it from lowercase `m` (minute).
+    let timeframe = if raw_tf.ends_with('M') {
+        raw_tf.to_owned()
+    } else {
+        raw_tf.to_ascii_lowercase()
+    };
     let timeframe_ms = timeframe_millis(&timeframe).map_err(|_| {
         ApiError::UnprocessableEntity(format!("unsupported timeframe '{timeframe}'"))
     })?;
@@ -307,12 +312,17 @@ fn candle_series(candles: &[Candle]) -> Vec<MarketCandleDto> {
 }
 
 async fn load(state: &AppState, subject: &str, query: MarketQuery) -> Result<Snapshot, ApiError> {
-    let timeframe = query
+    let raw_tf = query
         .timeframe
         .as_deref()
         .unwrap_or(DEFAULT_TIMEFRAME)
-        .trim()
-        .to_ascii_lowercase();
+        .trim();
+    // Preserve uppercase `M` (month) to distinguish it from lowercase `m` (minute).
+    let timeframe = if raw_tf.ends_with('M') {
+        raw_tf.to_owned()
+    } else {
+        raw_tf.to_ascii_lowercase()
+    };
     let timeframe_ms = timeframe_millis(&timeframe).map_err(|_| {
         ApiError::UnprocessableEntity(format!("unsupported timeframe '{timeframe}'"))
     })?;

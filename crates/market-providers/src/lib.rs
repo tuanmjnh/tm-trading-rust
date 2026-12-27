@@ -245,6 +245,7 @@ pub fn timeframe_millis(timeframe: &str) -> Result<i64, ProviderError> {
         "h" | "H" => 3_600_000,
         "d" | "D" => 86_400_000,
         "w" | "W" => 604_800_000,
+        "M" => 2_592_000_000,
         _ => return Err(ProviderError::Timeframe(timeframe.to_owned())),
     };
     if count <= 0 {
@@ -253,10 +254,15 @@ pub fn timeframe_millis(timeframe: &str) -> Result<i64, ProviderError> {
     Ok(count * unit_ms)
 }
 
-/// Canonical lowercase spelling used for stored bar identity and Binance intervals.
+/// Canonical spelling used for stored bar identity and Binance intervals.
+/// Lowercases `H`/`D`/`W` while preserving uppercase `M` (month vs `m` minute).
 pub(crate) fn normalized_timeframe(timeframe: &str) -> Result<String, ProviderError> {
     timeframe_millis(timeframe)?;
-    Ok(timeframe.to_ascii_lowercase())
+    if timeframe.ends_with('M') {
+        Ok(timeframe.to_owned())
+    } else {
+        Ok(timeframe.to_ascii_lowercase())
+    }
 }
 
 /// Builds the bounded HTTP client shared by the adapters.
@@ -288,6 +294,9 @@ mod tests {
         assert_eq!(timeframe_millis("1m").unwrap(), 60_000);
         assert_eq!(timeframe_millis("4h").unwrap(), 14_400_000);
         assert_eq!(timeframe_millis("1D").unwrap(), 86_400_000);
+        assert_eq!(timeframe_millis("1M").unwrap(), 2_592_000_000);
+        assert_eq!(normalized_timeframe("1M").unwrap(), "1M");
+        assert_eq!(normalized_timeframe("1D").unwrap(), "1d");
     }
 
     #[test]

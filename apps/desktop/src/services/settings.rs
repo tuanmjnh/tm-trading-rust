@@ -226,6 +226,8 @@ pub struct Settings {
     pub chart_symbol: String,
     pub chart_show_volume: bool,
     pub chart_volume_mode: String,
+    #[serde(default = "default_favorite_timeframes")]
+    pub favorite_timeframes: Vec<String>,
     pub market_timeframe: String,
     pub signals_timeframe: String,
     pub signals_limit: u32,
@@ -268,6 +270,7 @@ impl Default for Settings {
             chart_symbol: String::new(),
             chart_show_volume: true,
             chart_volume_mode: "overlay".to_string(),
+            favorite_timeframes: default_favorite_timeframes(),
             market_timeframe: "15m".to_string(),
             signals_timeframe: "15m".to_string(),
             signals_limit: 50,
@@ -275,6 +278,10 @@ impl Default for Settings {
             last_screen: "overview".to_string(),
         }
     }
+}
+
+fn default_favorite_timeframes() -> Vec<String> {
+    crate::components::timeframe_bar::default_favorites()
 }
 
 impl Settings {

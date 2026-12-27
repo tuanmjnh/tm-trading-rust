@@ -363,6 +363,7 @@ pub struct AppView {
     slideover: Option<SlideoverKind>,
     open_service_menu: Option<String>,
     service_menu_pos: Option<gpui::Point<gpui::Pixels>>,
+    tf_menu_open: bool,
     watchlist_edit_id: Option<String>,
     watchlist_name_input: Entity<TextInput>,
     watchlist_symbols_input: Entity<TextInput>,
@@ -587,6 +588,7 @@ impl AppView {
             slideover: None,
             open_service_menu: None,
             service_menu_pos: None,
+            tf_menu_open: false,
             watchlist_edit_id: None,
             watchlist_name_input,
             watchlist_symbols_input,
@@ -1126,6 +1128,11 @@ impl AppView {
     }
 
     fn close_top_overlay(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.tf_menu_open {
+            self.tf_menu_open = false;
+            cx.notify();
+            return;
+        }
         if self.open_service_menu.is_some() {
             self.open_service_menu = None;
             self.service_menu_pos = None;
@@ -1847,11 +1854,12 @@ impl Render for AppView {
             ));
         }
 
-        if self.open_service_menu.is_some() {
+        if self.open_service_menu.is_some() || self.tf_menu_open {
             root = root.child(dropdown_menu::click_away_backdrop(cx.listener(
                 |this, _: &MouseDownEvent, _w, cx| {
                     this.open_service_menu = None;
                     this.service_menu_pos = None;
+                    this.tf_menu_open = false;
                     cx.notify();
                 },
             )));
