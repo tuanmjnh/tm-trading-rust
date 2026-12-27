@@ -114,10 +114,9 @@ impl AppView {
         cx.notify();
     }
 
-    fn select_chart_limit(&mut self, limit: u32, cx: &mut Context<Self>) {
+    fn select_chart_range(&mut self, timeframe: &'static str, limit: u32, cx: &mut Context<Self>) {
         self.settings.chart_limit = limit.clamp(15, 500);
-        self.persist_settings();
-        cx.notify();
+        self.select_chart_timeframe(timeframe.to_owned(), cx);
     }
 
     fn effective_chart_timeframe(&self) -> String {
@@ -138,15 +137,13 @@ impl AppView {
     }
 
     /// Candles for the selected symbol, drawn with the chart component that ships
-    /// with `gpui-kit`, with TradingView-style timeframe, depth, and OHLCV header controls.
+    /// with `gpui-kit`, with TradingView-style timeframe, range, and OHLCV header controls.
     fn market_chart_body(
         &mut self,
         theme: &Theme,
         lang: Language,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const LIMITS: [u32; 4] = [30, 60, 120, 240];
-
         let theme = *theme;
         let active_tf = self.effective_chart_timeframe();
         let active_limit = self.effective_chart_limit();
@@ -237,17 +234,44 @@ impl AppView {
         let tf_customize = div()
             .relative()
             .flex_none()
-            .child(timeframe_bar::pill(
-                "chart-tf-customize",
-                "+",
-                tf_menu_open,
-                false,
-                &theme,
-                cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    this.tf_menu_open = !this.tf_menu_open;
-                    cx.notify();
-                }),
-            ))
+            .child(
+                div()
+                    .id("chart-tf-customize")
+                    .role(Role::Button)
+                    .aria_label("Customize timeframes")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(5.))
+                    .py(px(4.))
+                    .rounded(theme.r(5.))
+                    .border_1()
+                    .border_color(if tf_menu_open {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(if tf_menu_open {
+                        theme.surface_hover
+                    } else {
+                        theme.surface
+                    })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.surface_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        this.tf_menu_open = !this.tf_menu_open;
+                        cx.notify();
+                    }))
+                    .child(crate::components::icons::icon(
+                        Icon::ChevronDown,
+                        12.,
+                        if tf_menu_open {
+                            theme.accent
+                        } else {
+                            theme.muted
+                        },
+                    )),
+            )
             .when(tf_menu_open, |container| {
                 let mut panel = div()
                     .w(px(140.))
@@ -309,17 +333,18 @@ impl AppView {
             });
         tf_picker = tf_picker.child(tf_customize);
 
-        let mut limit_picker = div().flex().flex_row().gap(px(4.));
-        for (index, limit) in LIMITS.into_iter().enumerate() {
-            let is_active = active_limit == limit;
-            limit_picker = limit_picker.child(timeframe_bar::pill(
-                ("chart-limit", index),
-                format!("{limit}"),
+        const RANGE_PRESETS: [(&str, &str, u32); 2] = [("6M", "1d", 180), ("1Y", "1d", 365)];
+        let mut range_picker = div().flex().flex_row().items_center().gap(px(4.));
+        for (index, (label, tf, limit)) in RANGE_PRESETS.into_iter().enumerate() {
+            let is_active = active_tf.eq_ignore_ascii_case(tf) && active_limit == limit;
+            range_picker = range_picker.child(timeframe_bar::pill(
+                ("chart-range", index),
+                label,
                 is_active,
                 false,
                 &theme,
                 cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.select_chart_limit(limit, cx);
+                    this.select_chart_range(tf, limit, cx);
                 }),
             ));
         }
@@ -347,53 +372,6 @@ impl AppView {
                 }),
             ));
         }
-
-        let zoom_controls = div()
-            .flex()
-            .flex_row()
-            .gap(px(4.))
-            .child(
-                div()
-                    .id("chart-zoom-in")
-                    .role(Role::Button)
-                    .aria_label("Zoom in")
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(11.))
-                    .text_color(theme.text)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        this.zoom_chart(true, cx);
-                    }))
-                    .child("+"),
-            )
-            .child(
-                div()
-                    .id("chart-zoom-out")
-                    .role(Role::Button)
-                    .aria_label("Zoom out")
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(11.))
-                    .text_color(theme.text)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        this.zoom_chart(false, cx);
-                    }))
-                    .child("−"),
-            );
 
         let vol_mode = if !self.settings.chart_show_volume {
             "off"
@@ -455,82 +433,29 @@ impl AppView {
             .child(vol_label);
 
         let chart_offset = self.chart_offset;
-        let pan_controls = div()
-            .flex()
-            .flex_row()
-            .gap(px(4.))
-            .child(
-                div()
-                    .id("chart-pan-left")
-                    .role(Role::Button)
-                    .aria_label("Pan older")
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(11.))
-                    .text_color(theme.text)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        let step = (this.effective_chart_limit() / 4).max(5) as isize;
-                        this.pan_chart(step, cx);
-                    }))
-                    .child("‹"),
-            )
-            .child(
-                div()
-                    .id("chart-pan-right")
-                    .role(Role::Button)
-                    .aria_label("Pan newer")
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(theme.r(5.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(11.))
-                    .text_color(if chart_offset > 0 {
-                        theme.text
-                    } else {
-                        theme.muted
-                    })
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.surface_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        let step = (this.effective_chart_limit() / 4).max(5) as isize;
-                        this.pan_chart(-step, cx);
-                    }))
-                    .child("›"),
-            )
-            .when(chart_offset > 0, |row| {
-                row.child(
-                    div()
-                        .id("chart-pan-latest")
-                        .role(Role::Button)
-                        .flex_none()
-                        .px(px(7.))
-                        .py(px(3.))
-                        .rounded(theme.r(5.))
-                        .border_1()
-                        .border_color(theme.accent)
-                        .bg(theme.surface_hover)
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                            this.chart_offset = 0;
-                            cx.notify();
-                        }))
-                        .child("Latest →"),
-                )
-            });
+        let latest_button = (chart_offset > 0).then(|| {
+            div()
+                .id("chart-pan-latest")
+                .role(Role::Button)
+                .flex_none()
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(theme.r(5.))
+                .border_1()
+                .border_color(theme.accent)
+                .bg(theme.surface_hover)
+                .text_size(px(10.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.chart_offset = 0;
+                    cx.notify();
+                }))
+                .child("Latest →")
+        });
 
+        let divider = div().w(px(1.)).h(px(16.)).bg(theme.border);
         let toolbar = div()
             .flex()
             .flex_row()
@@ -548,9 +473,9 @@ impl AppView {
                     .items_center()
                     .gap(px(8.))
                     .child(tf_picker)
-                    .child(limit_picker)
-                    .child(pan_controls)
-                    .child(zoom_controls)
+                    .child(divider)
+                    .child(range_picker)
+                    .children(latest_button)
                     .child(vol_toggle)
                     .child(mode_picker),
             );
