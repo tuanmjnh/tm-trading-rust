@@ -245,8 +245,14 @@ while ($true) {
     })
     $ready = @($expected | Where-Object { $_.readiness -eq "READY" -or $_.readiness -eq "DEGRADED" })
     $blocked = @($snapshots | Where-Object { $_.retry_blocked })
+    $blockedExpected = @($expected | Where-Object { $_.retry_blocked })
     $startupOk = $expected.Count -gt 0 -and $ready.Count -eq $expected.Count
     if ($startupOk) { break }
+    # Do not stall silently for 120s when every non-blocked worker is already ready and
+    # only retry-blocked worker(s) remain (they require an explicit operator retry action).
+    if ($expected.Count -gt 0 -and $blockedExpected.Count -gt 0 -and ($ready.Count + $blockedExpected.Count) -eq $expected.Count) {
+        break
+    }
     if ((Get-Date) -gt $readinessDeadline) { break }
     Start-Sleep -Milliseconds 1000
 }
