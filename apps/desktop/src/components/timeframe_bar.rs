@@ -4,13 +4,27 @@ use gpui::{ClickEvent, ElementId, FontWeight, Role, SharedString, div, prelude::
 
 use super::theme::Theme;
 
-/// Full list of supported canonical timeframes.
+/// Full list of supported canonical candle timeframes.
 /// Note uppercase `M` denotes month (distinct from lowercase `m` minute).
 pub const ALL_TIMEFRAMES: [&str; 9] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1M"];
 
+/// Full list of chart quick-bar items including TradingView-style range presets (`6M`, `1Y`).
+pub const CHART_BAR_ITEMS: [&str; 11] = [
+    "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1M", "6M", "1Y",
+];
+
+/// Returns the `(candle_timeframe, bar_limit)` backing a range preset, if any.
+pub fn range_preset(item: &str) -> Option<(&'static str, u32)> {
+    match item {
+        "6M" => Some(("1d", 180)),
+        "1Y" => Some(("1d", 365)),
+        _ => None,
+    }
+}
+
 /// Default quick-bar timeframes shown before user customization.
 pub fn default_favorites() -> Vec<String> {
-    ["1m", "5m", "15m", "1h", "4h", "1d", "1w", "1M"]
+    ["15m", "1h", "4h", "1d", "1w", "1M", "6M", "1Y"]
         .into_iter()
         .map(str::to_owned)
         .collect()

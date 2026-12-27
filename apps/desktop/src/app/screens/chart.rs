@@ -8,11 +8,12 @@ use gpui::{
 use super::super::AppView;
 use super::super::helpers::*;
 use super::super::worker::WorkerCommand;
+use crate::components::alert;
 use crate::components::dropdown_menu;
 use crate::components::empty_state;
 use crate::components::icons::Icon;
 use crate::components::theme::Theme;
-use crate::components::timeframe_bar::{self, ALL_TIMEFRAMES};
+use crate::components::timeframe_bar::{self, CHART_BAR_ITEMS};
 use crate::components::trading_chart::{self, ChartMode, TradingChartConfig, VolumeMode};
 use crate::i18n::t;
 use crate::services::settings::Language;
@@ -211,23 +212,48 @@ impl AppView {
             );
         }
 
+        let active_range: Option<&str> = if active_tf.eq_ignore_ascii_case("1d") {
+            match active_limit {
+                180 => Some("6M"),
+                365 => Some("1Y"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         let mut tf_picker = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
             .gap(px(4.));
-        for (index, tf) in favorites.iter().enumerate() {
-            let is_active = active_tf == *tf || (tf != "1M" && active_tf.eq_ignore_ascii_case(tf));
-            let target = tf.clone();
+        for (index, item) in favorites.iter().enumerate() {
+            let is_range = timeframe_bar::range_preset(item).is_some();
+            let is_active = if is_range {
+                active_range == Some(item.as_str())
+            } else {
+                active_range.is_none()
+                    && (active_tf == *item
+                        || (item != "1M" && active_tf.eq_ignore_ascii_case(item)))
+            };
+            let target = item.clone();
             tf_picker = tf_picker.child(timeframe_bar::pill(
                 ("chart-tf", index),
-                tf.clone(),
+                item.clone(),
                 is_active,
                 true,
                 &theme,
                 cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.select_chart_timeframe(target.clone(), cx);
+                    if let Some((tf, limit)) = timeframe_bar::range_preset(&target) {
+                        this.select_chart_range(tf, limit, cx);
+                    } else {
+                        // Reset bar count out of range preset bounds when switching back to a candle timeframe.
+                        if this.settings.chart_limit == 180 || this.settings.chart_limit == 365 {
+                            this.settings.chart_limit = 90;
+                        }
+                        this.select_chart_timeframe(target.clone(), cx);
+                    }
                 }),
             ));
         }
@@ -289,13 +315,13 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(2.));
-                for (index, tf) in ALL_TIMEFRAMES.into_iter().enumerate() {
-                    let is_pinned = favorites.iter().any(|f| f == tf);
-                    let target = tf.to_owned();
+                for (index, item) in CHART_BAR_ITEMS.into_iter().enumerate() {
+                    let is_pinned = favorites.iter().any(|f| f == item);
+                    let target = item.to_owned();
                     let label = if is_pinned {
-                        format!("✓  {tf}")
+                        format!("✓  {item}")
                     } else {
-                        format!("    {tf}")
+                        format!("    {item}")
                     };
                     panel = panel.child(dropdown_menu::menu_item(
                         ("chart-tf-fav", index),
@@ -309,14 +335,14 @@ impl AppView {
                                 this.settings.favorite_timeframes.clone()
                             };
                             if let Some(pos) = next.iter().position(|f| f == &target) {
-                                // Always keep at least one timeframe visible in the quick bar.
+                                // Always keep at least one item visible in the quick bar.
                                 if next.len() > 1 {
                                     next.remove(pos);
                                 }
                             } else {
                                 next.push(target.clone());
                                 next.sort_by_key(|f| {
-                                    ALL_TIMEFRAMES
+                                    CHART_BAR_ITEMS
                                         .iter()
                                         .position(|all| *all == f.as_str())
                                         .unwrap_or(usize::MAX)
@@ -334,22 +360,6 @@ impl AppView {
                 )
             });
         tf_picker = tf_picker.child(tf_customize);
-
-        const RANGE_PRESETS: [(&str, &str, u32); 2] = [("6M", "1d", 180), ("1Y", "1d", 365)];
-        let mut range_picker = div().flex().flex_row().items_center().gap(px(4.));
-        for (index, (label, tf, limit)) in RANGE_PRESETS.into_iter().enumerate() {
-            let is_active = active_tf.eq_ignore_ascii_case(tf) && active_limit == limit;
-            range_picker = range_picker.child(timeframe_bar::pill(
-                ("chart-range", index),
-                label,
-                is_active,
-                false,
-                &theme,
-                cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.select_chart_range(tf, limit, cx);
-                }),
-            ));
-        }
 
         let is_line_mode = self.settings.chart_mode == "line";
         let mut mode_picker = div().flex().flex_row().gap(px(4.));
@@ -457,7 +467,6 @@ impl AppView {
                 .child("Latest →")
         });
 
-        let divider = div().w(px(1.)).h(px(16.)).bg(theme.border);
         let toolbar = div()
             .flex()
             .flex_row()
@@ -475,8 +484,6 @@ impl AppView {
                     .items_center()
                     .gap(px(8.))
                     .child(tf_picker)
-                    .child(divider)
-                    .child(range_picker)
                     .children(latest_button)
                     .child(vol_toggle)
                     .child(mode_picker),
@@ -536,6 +543,12 @@ impl AppView {
         let is_up = last_close >= first_open;
         let price_color = if is_up { theme.success } else { theme.danger };
 
+        let stale_api_mismatch = active_tf == "1M" && series.timeframe == "1m";
+        let ohlcv_label = if let Some(range) = active_range {
+            format!("{} · {} ({})", series.symbol, range, series.timeframe)
+        } else {
+            format!("{} · {}", series.symbol, series.timeframe)
+        };
         let ohlcv_strip = div()
             .flex()
             .flex_row()
@@ -551,7 +564,7 @@ impl AppView {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child(format!("{} · {}", series.symbol, series.timeframe)),
+                    .child(ohlcv_label),
             )
             .child(
                 div()
@@ -696,6 +709,14 @@ impl AppView {
                 }),
             )
             .child(toolbar)
+            .when(stale_api_mismatch, |container| {
+                container.child(alert::banner(
+                    alert::AlertKind::Warning,
+                    Some("1M ≠ 1m".into()),
+                    "Management API returned 1m instead of 1M — rebuild and restart tm-trading-management-api to enable monthly candles.",
+                    &theme,
+                ))
+            })
             .child(ohlcv_strip)
             .child(chart_view)
             .child(
