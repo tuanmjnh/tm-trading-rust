@@ -7635,7 +7635,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tm-trading-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "chrono",
@@ -7659,7 +7659,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-agent-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -7668,7 +7668,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-ai-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "reqwest 0.13.5",
@@ -7682,7 +7682,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-ai-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7698,7 +7698,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-api-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reqwest 0.13.5",
  "serde",
@@ -7711,7 +7711,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
  "url",
@@ -7719,7 +7719,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-contracts"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -7732,7 +7732,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "crossbeam",
@@ -7755,7 +7755,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-domain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -7767,7 +7767,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-management-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "chrono",
@@ -7795,7 +7795,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-market-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7810,7 +7810,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-market-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7826,7 +7826,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-news-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7839,7 +7839,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-news-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7854,7 +7854,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-notification-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7871,7 +7871,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-observability"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
  "tm-trading-config",
@@ -7882,7 +7882,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-research-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -7892,7 +7892,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-research-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7908,7 +7908,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-sample-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde_json",
@@ -7920,7 +7920,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7936,7 +7936,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-supervisor-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "thiserror 2.0.21",
@@ -7946,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "tm-trading-telegram-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "reqwest 0.13.5",
