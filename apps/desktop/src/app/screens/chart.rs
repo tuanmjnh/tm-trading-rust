@@ -365,7 +365,21 @@ impl AppView {
                     .child("−"),
             );
 
-        let show_volume = self.settings.chart_show_volume;
+        let vol_mode = if !self.settings.chart_show_volume {
+            "off"
+        } else {
+            match self.settings.chart_volume_mode.as_str() {
+                "below" => "below",
+                "off" => "off",
+                _ => "overlay",
+            }
+        };
+        let vol_label = match vol_mode {
+            "overlay" => "Vol: In",
+            "below" => "Vol: Out",
+            _ => "Vol: Off",
+        };
+        let vol_active = vol_mode != "off";
         let vol_toggle = div()
             .id("chart-toggle-vol")
             .role(Role::Button)
@@ -374,31 +388,41 @@ impl AppView {
             .py(px(3.))
             .rounded(theme.r(5.))
             .border_1()
-            .border_color(if show_volume {
+            .border_color(if vol_active {
                 theme.accent
             } else {
                 theme.border
             })
-            .bg(if show_volume {
+            .bg(if vol_active {
                 theme.surface_hover
             } else {
                 theme.surface
             })
             .text_size(px(10.))
-            .font_weight(if show_volume {
+            .font_weight(if vol_active {
                 FontWeight::SEMIBOLD
             } else {
                 FontWeight::NORMAL
             })
-            .text_color(if show_volume { theme.text } else { theme.muted })
+            .text_color(if vol_active { theme.text } else { theme.muted })
             .cursor_pointer()
             .hover(move |style| style.bg(theme.surface_hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                this.settings.chart_show_volume = !this.settings.chart_show_volume;
+                let next = if !this.settings.chart_show_volume
+                    || this.settings.chart_volume_mode == "off"
+                {
+                    ("overlay", true)
+                } else if this.settings.chart_volume_mode == "below" {
+                    ("off", false)
+                } else {
+                    ("below", true)
+                };
+                this.settings.chart_volume_mode = next.0.to_owned();
+                this.settings.chart_show_volume = next.1;
                 this.persist_settings();
                 cx.notify();
             }))
-            .child("Vol");
+            .child(vol_label);
 
         let toolbar = div()
             .flex()
@@ -545,6 +569,9 @@ impl AppView {
         );
         let mid_price = (series_high + series_low) / 2.0;
         let chart_bars = build_chart_bars(&visible_candles, is_daily_or_above);
+        // Scale candle band width purely from the zoom level (`active_limit`) so switching
+        // between large and small timeframes keeps candle thickness consistent.
+        let target_band = (1100.0 / active_limit.max(15) as f32).clamp(3.0, 22.0);
         let main_chart: AnyElement = if is_line_mode {
             LineChart::new(chart_bars.clone())
                 .id("market-line-chart")
@@ -571,7 +598,7 @@ impl AppView {
                 .close(|bar: &ChartBar| bar.candle.close)
                 .bullish(theme.success)
                 .bearish(theme.danger)
-                .max_band_width(px(18.))
+                .max_band_width(px(target_band))
                 .tick_margin(tick_margin)
                 .appear(false)
                 .appear_key(appear_key.clone())
@@ -629,25 +656,48 @@ impl AppView {
                     .child(format_number(Some(last_close))),
             );
 
-        let bull = theme.success.opacity(0.65);
-        let bear = theme.danger.opacity(0.65);
-        let volume_chart = BarChart::new(chart_bars)
-            .id("market-volume-chart")
-            .accessibility_label("Volume histogram")
-            .band(|bar: &ChartBar| bar.label.clone())
-            .value(|bar: &ChartBar| bar.candle.volume)
-            .fill(move |bar: &ChartBar, _, _, _| {
-                if bar.candle.close >= bar.candle.open {
-                    bull
-                } else {
-                    bear
-                }
+        let vol_alpha = if vol_mode == "overlay" { 0.28 } else { 0.65 };
+        let bull = theme.success.opacity(vol_alpha);
+        let bear = theme.danger.opacity(vol_alpha);
+        let mut volume_chart = Some(
+            BarChart::new(chart_bars)
+                .id("market-volume-chart")
+                .accessibility_label("Volume histogram")
+                .band(|bar: &ChartBar| bar.label.clone())
+                .value(|bar: &ChartBar| bar.candle.volume)
+                .fill(move |bar: &ChartBar, _, _, _| {
+                    if bar.candle.close >= bar.candle.open {
+                        bull
+                    } else {
+                        bear
+                    }
+                })
+                .label_axis(false)
+                .value_axis(false)
+                .interactive(vol_mode == "below")
+                .tick_margin(tick_margin)
+                .appear(false)
+                .appear_key(appear_key),
+        );
+
+        let plot_pane = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .pr(px(36.))
+            .when(vol_mode == "overlay", |pane| {
+                pane.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right(px(36.))
+                        .bottom(px(22.))
+                        .h(px(90.))
+                        .children(volume_chart.take()),
+                )
             })
-            .label_axis(false)
-            .value_axis(false)
-            .tick_margin(tick_margin)
-            .appear(false)
-            .appear_key(appear_key);
+            .child(main_chart);
 
         div()
             .id("chart-interactive-area")
@@ -676,17 +726,10 @@ impl AppView {
                     .flex_row()
                     .w_full()
                     .h(px(400.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h_full()
-                            .pr(px(36.))
-                            .child(main_chart),
-                    )
+                    .child(plot_pane)
                     .child(price_axis),
             )
-            .when(show_volume, |container| {
+            .when(vol_mode == "below", |container| {
                 container.child(
                     div()
                         .flex()
@@ -704,7 +747,35 @@ impl AppView {
                                 .child(format!("Volume · {:.2}", total_volume))
                                 .child(t(lang, "chart.zoom_hint")),
                         )
-                        .child(div().w_full().h(px(92.)).pr(px(124.)).child(volume_chart)),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .w_full()
+                                .h(px(92.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .h_full()
+                                        .pr(px(36.))
+                                        .children(volume_chart.take()),
+                                )
+                                .child(div().w(px(88.)).flex_none()),
+                        ),
+                )
+            })
+            .when(vol_mode != "below", |container| {
+                container.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(10.))
+                        .text_color(theme.muted)
+                        .child(format!("Volume · {:.2}", total_volume))
+                        .child(t(lang, "chart.zoom_hint")),
                 )
             })
             .into_any_element()
