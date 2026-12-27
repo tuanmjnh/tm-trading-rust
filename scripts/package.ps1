@@ -27,16 +27,14 @@ Write-Host "  TM Trading Rust - Universal Multi-Platform Packager" -ForegroundCo
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Detect Operating System and Architecture
-$isWin = $false
-$isMac = $false
-$isLinux = $false
+$targetIsWin = $false
+$targetIsMac = $false
 
 if ($PSVersionTable.PSEdition -eq "Core") {
-    $isWin = $IsWindows
-    $isMac = $IsMacOS
-    $isLinux = $IsLinux
+    $targetIsWin = $IsWindows
+    $targetIsMac = $IsMacOS
 } else {
-    $isWin = ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+    $targetIsWin = ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
 }
 
 $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLower()
@@ -46,11 +44,11 @@ $archNormalized = switch ($arch) {
     default { $arch }
 }
 
-if ($isWin) {
+if ($targetIsWin) {
     $platform = "windows-$archNormalized"
     $exeExt = ".exe"
     $archiveExt = "zip"
-} elseif ($isMac) {
+} elseif ($targetIsMac) {
     $platform = "macos-$archNormalized"
     $exeExt = ""
     $archiveExt = "tar.gz"
@@ -230,7 +228,7 @@ foreach ($launcher in $launcherFiles) {
     }
 }
 
-if ($isWin) {
+if ($targetIsWin) {
     foreach ($wrapper in @("start-all-services.cmd", "start-desktop-only.cmd", "stop-all-services.cmd", "status-services.cmd", "doctor.cmd")) {
         $src = Join-Path $canonicalScripts $wrapper
         if (Test-Path $src) {
