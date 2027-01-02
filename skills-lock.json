@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "m01-ownership": {
+      "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
+      "computedHash": "22986aee2b6f155cd1c48a89b7e2384e8884852ff5e17fd0002a9ac3f4f7ce7f",
+      "skillPath": "skills/m01-ownership/SKILL.md",
+      "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "m06-error-handling": {
+      "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
+      "computedHash": "f0a50a2dc227718bfdb3c75aaf0fee45fe6bff834932ea4527222e58c987cf1c",
+      "skillPath": "skills/m06-error-handling/SKILL.md",
+      "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "m07-concurrency": {
+      "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
+      "computedHash": "f4a7025464915bcd2549deacca49aed9761a6479e196ebfb77234d76a3941a89",
+      "skillPath": "skills/m07-concurrency/SKILL.md",
+      "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "m10-performance": {
+      "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
+      "computedHash": "d936b9cbe295fb83726654a3882cf3d46fee6a0966ed672489863847cdeb51d7",
+      "skillPath": "skills/m10-performance/SKILL.md",
+      "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-review": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "76c1eca6f7544650022e51013ab967a6672845ea46d56de600caff171fa924cd",
+      "skillPath": "plugins/rust-review/skills/rust-review/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
